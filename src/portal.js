@@ -479,8 +479,8 @@ const NAV = {
   client: [["home", "My Project"], ["billing", "Billing & Payments"], ["reports", "Progress Reports"]]
 };
 const VIEWS = { overview: vOverview, progress: vProgress, clients: vClients, phases: vPhases, capacity: vCapacity, costs: vCosts, collections: vCollections, profit: vProfit,
-  running: vRunning, petty: vPetty, reports: vReports, report: vReport, team: vTeam, home: vHome, billing: vRequests, bill: vBill, proposals: vProposals, proposal: vProposal, requests: vRequests };
-function allowed() { return (NAV[ROLE] || []).map(x => x[0]).concat(["report"], IS("employee") ? [] : ["bill", "proposal"]); }
+  running: vRunning, petty: vPetty, reports: vReports, report: vReport, team: vTeam, home: vHome, billing: vRequests, bill: vBill, proposals: vProposals, proposal: vProposal, requests: vRequests, payreq: vPayReq };
+function allowed() { return (NAV[ROLE] || []).map(x => x[0]).concat(["report"], IS("employee") ? [] : ["bill", "proposal", "payreq"]); }
 function current() { if (location.hash === "#requests") return "billing"; const h = location.hash.slice(1); return allowed().includes(h) && VIEWS[h] ? h : (NAV[ROLE] || [["overview"]])[0][0]; }
 function buildNav() {
   document.getElementById("nav").innerHTML = (NAV[ROLE] || []).map(([k, t]) => `<a href="#${k}" data-v="${k}">${t}${k === "reports" && IS("owner") ? ` <span class="n" id="n-rep"></span>` : ""}${k === "billing" ? ` <span class="n" id="n-bill"></span>` : ""}${k === "proposals" ? ` <span class="n" id="n-prop"></span>` : ""}</a>`).join("");
@@ -490,7 +490,7 @@ function buildNav() {
 function render() {
   if (!ROLE) return;
   const v = current();
-  document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.v === v || (v === "report" && a.dataset.v === "reports") || (v === "bill" && a.dataset.v === "billing") || (v === "proposal" && a.dataset.v === (IS("owner") ? "proposals" : "home"))));
+  document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.v === v || (v === "report" && a.dataset.v === "reports") || ((v === "bill" || v === "payreq") && a.dataset.v === "billing") || (v === "proposal" && a.dataset.v === (IS("owner") ? "proposals" : "home"))));
   const nr = document.getElementById("n-rep"); if (nr) nr.textContent = S.reports.filter(r => r.status === "submitted").length || "";
   const np = document.getElementById("n-prop"); if (np) np.textContent = S.proposals.filter(p => p.status === "accepted").length || "";
   const nb = document.getElementById("n-bill"); if (nb) nb.textContent = (IS("client") ? S.billings.filter(b => b.status === "sent").length + S.milestones.filter(m => m.status === "requested").length : S.billings.filter(b => b.status === "disputed").length + openBillings().filter(b => b.status === "accepted").length) || "";

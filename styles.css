@@ -412,12 +412,12 @@ input[type=month] { background: var(--panel); border: 1px solid var(--line); bor
 .cd-cost th:last-child { width: 17%; }
 /* ---------- payment requests ---------- */
 .duelist { display: flex; flex-direction: column; gap: 8px; }
-.due { display: flex; justify-content: space-between; gap: 14px; padding: 12px 14px; border: 1px solid var(--line); border-left: 4px solid var(--brand); border-radius: 8px; background: var(--panel); }
-.due.over { border-left-color: var(--bad); }
-.due > div { display: flex; flex-direction: column; gap: 2px; }
-.due .r { text-align: right; align-items: flex-end; white-space: nowrap; }
-.due .r b { font: 700 18px var(--display); }
-.due.review { border-left-color: var(--warn); }
+div.due { display: flex; justify-content: space-between; gap: 14px; padding: 12px 14px; border: 1px solid var(--line); border-left: 4px solid var(--brand); border-radius: 8px; background: var(--panel); }
+div.due.over { border-left-color: var(--bad); }
+div.due > div { display: flex; flex-direction: column; gap: 2px; }
+div.due .r { text-align: right; align-items: flex-end; white-space: nowrap; }
+div.due .r b { font: 700 18px var(--display); }
+div.due.review { border-left-color: var(--warn); }
 /* ---------- client success journey ---------- */
 .jtrack { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 0; counter-reset: j; }
 .jtrack li { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; padding: 0 6px; font-size: 13px; }
@@ -470,3 +470,8 @@ input[type=month] { background: var(--panel); border: 1px solid var(--line); bor
 .pc-t .pc-min::after { content: " min"; font-size: 10px; }
 .pc-t input[type=number]::-webkit-inner-spin-button, .pc-t input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .pc-t input[type=number] { -moz-appearance: textfield; padding: 5px 6px !important; }
+/* payment request document */
+.preq { position: relative; }
+.preq-stamp { position: absolute; top: 120px; right: 40px; transform: rotate(-8deg); border: 3px solid #1a8f4c; color: #1a8f4c; font: 800 22px/1 var(--mono); padding: 8px 14px; border-radius: 6px; letter-spacing: 2px; }
+.preq-bank { margin: 0; }
+.preq .rd-foot .sline, .preq .rd-foot div:last-child b { border-bottom: 1px solid #000; min-height: 28px; display: block; }

@@ -29,7 +29,7 @@ function vRequests() {
   </div>
   ${req.length || bills.length ? `<div class="card scroll"><h2>Waiting for payment (${req.length + bills.length})</h2><table><thead><tr><th>Project</th><th>Payment</th><th>Due</th><th class="num">Amount</th><th>Status</th><th></th></tr></thead><tbody>
     ${req.sort((a, b) => (a.due_date || "9").localeCompare(b.due_date || "9")).map(m => `<tr><td><b>${esc(projName(m.project_id))}</b></td><td class="small">${esc(m.label)}<div class="muted">${esc(m.milestone)}</div></td><td class="small">${m.due_date ? fmtD(m.due_date) : "—"}</td><td class="num">${peso(m.amount)}</td><td>${mchip(m)}</td>
-      <td><div class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn sm primary" data-a="mr-pay" data-id="${m.id}">Record payment</button><button class="btn sm" data-a="mr-edit" data-id="${m.id}">Edit</button></div></td></tr>`).join("")}
+      <td><div class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn sm primary" data-a="mr-pay" data-id="${m.id}">Record payment</button><button class="btn sm" data-a="mr-edit" data-id="${m.id}">Edit</button><button class="btn sm" data-a="mr-doc" data-id="${m.id}">Document</button></div></td></tr>`).join("")}
     ${bills.map(b => `<tr><td><b>${esc(projName(b.project_id))}</b></td><td class="small">Progress Billing No. ${b.billing_no}<div class="muted">Accepted ${fmtD((b.responded_at || "").slice(0, 10))}${billPaid(b) ? ` · ${peso(billPaid(b))} received` : ""}</div></td><td class="small">—</td><td class="num">${peso(+b.amount_due - billPaid(b))}</td><td><span class="chip Ongoing">Accepted</span></td>
       <td><div class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn sm primary" data-a="pay-bill" data-id="${b.id}">Record payment</button><button class="btn sm" data-a="open-bill" data-id="${b.id}">Open</button></div></td></tr>`).join("")}</tbody></table></div>` : ""}
   ${vBilling(true)}
@@ -42,8 +42,8 @@ function vRequests() {
       ${ms.map(m => `<tr><td class="small"><b>${esc(m.label)}</b>${+m.percent ? ` · ${+m.percent}%` : ""}<div class="muted">${esc(m.stage)}</div></td><td class="small">${esc(m.milestone)}${m.status === "requested" && m.due_date ? `<div class="muted">Due ${fmtD(m.due_date)}</div>` : ""}${m.status === "paid" && m.paid_at ? `<div class="muted">Paid ${fmtD(m.paid_at.slice(0, 10))}</div>` : ""}</td>
         <td class="num">${peso(m.amount)}</td><td>${mchip(m)}</td><td><div class="row" style="gap:6px;flex-wrap:nowrap">
         ${(m.status || "scheduled") === "scheduled" ? `<button class="btn sm" data-a="mr-request" data-id="${m.id}">Request</button>` : ""}
-        ${m.status === "requested" ? `<button class="btn sm primary" data-a="mr-pay" data-id="${m.id}">Record payment</button><button class="btn sm" data-a="mr-cancel" data-id="${m.id}">Cancel request</button>` : ""}
-        ${m.status === "paid" ? `<button class="btn sm" data-a="mr-unpay" data-id="${m.id}">Undo paid</button>` : ""}</div></td></tr>`).join("")}</tbody></table>` : `<div class="empty">No payment schedule. Use One-off request to bill this client.</div>`}</div>`; }).join("")}`;
+        ${m.status === "requested" ? `<button class="btn sm primary" data-a="mr-pay" data-id="${m.id}">Record payment</button><button class="btn sm" data-a="mr-doc" data-id="${m.id}">Document</button><button class="btn sm" data-a="mr-cancel" data-id="${m.id}">Cancel request</button>` : ""}
+        ${m.status === "paid" ? `<button class="btn sm" data-a="mr-doc" data-id="${m.id}">Document</button><button class="btn sm" data-a="mr-unpay" data-id="${m.id}">Undo paid</button>` : ""}</div></td></tr>`).join("")}</tbody></table>` : `<div class="empty">No payment schedule. Use One-off request to bill this client.</div>`}</div>`; }).join("")}`;
 }
 
 function requestForm(m, pid) {
@@ -77,9 +77,9 @@ function clientDueCard(p, noProposal) {
       <a href="#" class="small" data-a="open-bill" data-id="${b.id}">${review ? "Review billing" : "View billing"}</a></div><div class="r"><b>${peso(left)}</b><span class="small muted">${review ? "after you accept" : "due now"}</span></div></div>`; }).join("");
   const dueTotal = due.reduce((a, m) => a + +m.amount, 0) + bills.filter(b => b.status === "accepted").reduce((a, b) => a + +b.amount_due - billPaid(b), 0);
   html += due.length || bills.length ? `<div class="duelist">${billHtml}` + (due.length ? due.map(m => { const over = m.due_date && parseD(m.due_date) < today();
-      return `<div class="due ${over ? "over" : ""}"><div><b>${esc(m.label)}</b><span class="small muted">${esc(m.milestone)}</span>${m.request_note ? `<span class="small">${esc(m.request_note)}</span>` : ""}</div>
+      return `<div class="due ${over ? "over" : ""}"><div><b>${esc(m.label)}</b><span class="small muted">${esc(m.milestone)}</span>${m.request_note ? `<span class="small">${esc(m.request_note)}</span>` : ""}<a href="#" class="small" data-a="mr-doc" data-id="${m.id}">Download payment request</a></div>
         <div class="r"><b>${peso(m.amount)}</b><span class="small ${over ? "neg" : "muted"}">${m.due_date ? (over ? "Overdue since " : "Due ") + fmtD(m.due_date) : ""}</span></div></div>`; }).join("") : "") +
-      `<p class="small muted" style="margin:0">Total due now ${peso(dueTotal)}. Please contact LDM for payment details if you need them.</p></div>`
+      `<p class="small muted" style="margin:0">Total due now ${peso(dueTotal)}. Bank details are on each payment request document.</p></div>`
     : `<div class="empty">No payment due right now.</div>`;
   html += review.map(b => `<div class="answer" style="border-left-color:var(--warn);background:var(--warn-soft)"><b style="font-size:15px">Progress Billing No. ${b.billing_no} (${peso(b.amount_due)}) is waiting for your review.</b> Once you accept it, it shows here as a payment due. <a href="#" data-a="open-bill" data-id="${b.id}">Review billing</a></div>`).join("");
   return html + (noProposal ? [] : props).map(x => `<p class="small" style="margin:0">Your ${esc((x.kind || "design").toLowerCase())} proposal ${esc(x.proposal_no)}, accepted ${fmtD((x.responded_at || "").slice(0, 10))}. <a href="#" data-a="open-prop" data-id="${x.id}">View proposal</a></p>`).join("");
@@ -92,13 +92,57 @@ function vClientBilling() {
     <div class="card scroll"><h2>Payment history</h2>${S.collections.length ? `<table><thead><tr><th>Date</th><th>Project</th><th>For</th><th>Reference</th><th class="num">Amount</th></tr></thead><tbody>${S.collections.slice().sort((a, b) => (b.date || "").localeCompare(a.date || "")).map(c => `<tr><td class="small">${fmtD(c.date)}</td><td class="small">${esc(projName(c.projectId))}</td><td class="small">${esc(c.stage)} · ${esc(c.type)}</td><td class="small">${esc(c.reference)}</td><td class="num">${peso(c.amount)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">No payments recorded yet.</div>`}</div>`;
 }
 
+/* ---------- downloadable payment request document ---------- */
+function reqContract(p, stage) {
+  if (IS("owner")) { const f = fin(p); return stage === "Design" ? f.designC : f.constrC; }
+  const sm = (S.summary || []).find(x => x.project_id === p.id) || {}; return +(stage === "Design" ? sm.design_contract : sm.construction_contract) || 0;
+}
+function reqBank(p) {
+  const props = (IS("owner") ? S.proposals || [] : S.clientProposals || []).filter(x => x.project_id === p.id && x.content && x.content.bank && x.content.bank.account_no);
+  return (props[0] && props[0].content.bank) || designTemplate().bank;
+}
+function vPayReq() {
+  const m = S.milestones.find(x => x.id === S.viewReq);
+  if (!m || (m.status || "scheduled") === "scheduled") return `<div class="empty">This payment request isn't available. <a href="#billing">Back to billing and payments</a></div>`;
+  const p = S.projects.find(x => x.id === m.project_id) || {}, owner = IS("owner"), bank = reqBank(p);
+  const no = `PR-${(m.requested_at || "").slice(0, 4) || new Date().getFullYear()}-${String(m.sort || 1).padStart(2, "0")}`;
+  const paidBefore = S.collections.filter(c => c.projectId === m.project_id && (m.stage === "Design" ? c.stage === "Design" : c.stage !== "Design") && (!m.paid_at || (c.date || "") < m.paid_at.slice(0, 10))).reduce((a, c) => a + c.amount, 0);
+  const contract = reqContract(p, m.stage), over = m.status === "requested" && m.due_date && parseD(m.due_date) < today();
+  return `
+  <div class="head no-print"><div><a href="#billing" class="small">← Billing and payments</a><h1>Payment request ${esc(no)}</h1><div class="row" style="margin-top:6px">${mchip(m)}</div></div>
+  <div class="row"><button class="btn primary" data-a="print">Download PDF</button>${owner && m.status === "requested" ? `<button class="btn" data-a="mr-pay" data-id="${m.id}">Record payment</button>` : ""}</div></div>
+  <p class="small muted no-print" style="margin:-6px 0 0">In the print window, choose <b>Save as PDF</b> as the destination to download the file.</p>
+  <article class="report-doc preq">
+    <header class="rd-head"><img src="logo.png" alt="LDM Construction"><div><b>PAYMENT REQUEST</b><span>No. ${esc(no)}</span><span>Date ${fmtD((m.requested_at || ymd(new Date())).slice(0, 10))}</span></div></header>
+    ${m.status === "paid" ? `<div class="preq-stamp">PAID${m.paid_at ? " · " + fmtD(m.paid_at.slice(0, 10)) : ""}</div>` : ""}
+    <div class="rd-info">
+      <div><span>Billed to</span><b>${esc(p.client || "—")}</b></div><div><span>Project</span><b>${esc(p.name || "")}</b></div>
+      <div><span>Location</span><b>${esc(p.location || "—")}</b></div><div><span>Due date</span><b class="${over ? "neg" : ""}">${m.due_date ? fmtD(m.due_date) : "Upon receipt"}</b></div>
+    </div>
+    <section><h3>Details</h3><table class="btable"><thead><tr><th>Description</th><th>Contract</th><th class="num">Amount</th></tr></thead><tbody>
+      <tr><td><b>${esc(m.label)}</b>${m.milestone ? `<div>${esc(m.milestone)}</div>` : ""}${+m.percent ? `<div class="small">${+m.percent}% of the ${m.stage === "Design" ? "design" : "construction"} contract</div>` : ""}</td><td>${m.stage === "Design" ? "Design" : "Construction"}</td><td class="num">${peso(m.amount)}</td></tr>
+    </tbody><tfoot><tr><td colspan="2"><b>Amount due</b></td><td class="num"><b>${peso(m.amount)}</b></td></tr></tfoot></table></section>
+    ${contract ? `<section><h3>${m.stage === "Design" ? "Design" : "Construction"} contract summary</h3><table class="bsum"><tbody>
+      <tr><td>Contract amount</td><td class="num">${peso(contract)}</td></tr>
+      <tr><td>Payments received before this request</td><td class="num">${peso(paidBefore)}</td></tr>
+      <tr><td>This request</td><td class="num">${peso(m.amount)}</td></tr>
+      <tr class="due"><td>Remaining balance after this payment</td><td class="num">${peso(Math.max(0, contract - paidBefore - +m.amount))}</td></tr></tbody></table></section>` : ""}
+    ${m.request_note ? `<section><h3>Note</h3><p class="pre">${esc(m.request_note)}</p></section>` : ""}
+    <section><h3>Payment details</h3><dl class="pd-bank preq-bank"><dt>Bank name</dt><dd>: ${esc(bank.name)}</dd><dt>Account name</dt><dd>: ${esc(bank.account_name)}</dd><dt>Account no.</dt><dd>: ${esc(bank.account_no)}</dd></dl>
+      <p class="small" style="margin:8px 0 0">Please send the deposit slip or transfer confirmation to LDM after payment so we can issue your receipt.</p></section>
+    <footer class="rd-foot"><div><span>Prepared by</span><b>Engr. Lester D. Miranda</b><span>LDM Construction OPC</span></div><div><span>Received by (client)</span><b>&nbsp;</b><span>Signature over printed name and date</span></div></footer>
+    <p class="rd-addr">LDM Construction OPC · 2F Mandaue Foam Bldg, Shaw Boulevard, Addition Hills, Mandaluyong City</p>
+  </article>`;
+}
+
 let PAYING = null;
 document.addEventListener("click", async ev => {
   const el = ev.target.closest("[data-a]"); if (!el) return;
   const a = el.dataset.a, id = el.dataset.id;
   if (!/^mr-/.test(a)) return;
   try {
-    if (a === "mr-new") requestForm(null, el.dataset.pid);
+    if (a === "mr-doc") { ev.preventDefault(); S.viewReq = id; location.hash = "payreq"; render(); window.scrollTo(0, 0); }
+    else if (a === "mr-new") requestForm(null, el.dataset.pid);
     else if (a === "mr-request" || a === "mr-edit") requestForm(S.milestones.find(m => m.id === id));
     else if (a === "mr-save") {
       const f = document.getElementById("mrf"); if (!f.reportValidity()) return;
