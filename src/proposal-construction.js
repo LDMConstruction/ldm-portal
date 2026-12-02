@@ -56,6 +56,7 @@ const lineCost = it => r2((+it.qty || 0) * (+it.rate || 0));
 const sumCost = list => r2((list || []).reduce((a, it) => a + lineCost(it), 0));
 const roleCost = (c, role) => r2((c.services || []).filter(s => s.role === role).reduce((a, s) => a + lineCost(s), 0));
 function monthAdd(ymStr, n) { const [y, m] = (ymStr || ym(new Date())).split("-").map(Number); const d = new Date(y, m - 1 + n, 1); return ym(d); }
+function monthDiff(a, b) { const [y1, m1] = a.split("-").map(Number), [y2, m2] = b.split("-").map(Number); return (y2 - y1) * 12 + m2 - m1; }
 function monthName(ymStr) { const [y, m] = ymStr.split("-").map(Number); return new Date(y, m - 1, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" }); }
 function suggestMonths(area, storeys) { return Math.max(4, Math.min(24, Math.round(3 + 0.04 * (+area || 0)) + ((+storeys || 2) >= 3 ? 2 : 0) - ((+storeys || 2) === 1 ? 1 : 0))); }
 function designMonths(area) { return area <= 200 ? 3 : area <= 400 ? 4 : 5; }
@@ -126,6 +127,22 @@ function constructionMilestones(c) {
 }
 
 /* ---------- the document ---------- */
+
+/* client journey strip shown at the top of every construction proposal */
+function cdJourney(t) {
+  const mo = n => `${n} Month${n === 1 ? "" : "s"}`;
+  const sh = x => { const [y, m] = x.split("-").map(Number); return new Date(y, m - 1, 1).toLocaleDateString("en-US", { month: "short" }) + " " + y; };
+  const range = (a, b) => a === b ? sh(a) : a.slice(0, 4) === b.slice(0, 4) ? `${sh(a).slice(0, 3)} – ${sh(b)}` : `${sh(a)} – ${sh(b)}`;
+  const permEnd = monthAdd(t.consStart, -1), permStart = monthDiff(t.designEnd, permEnd) >= 1 ? monthAdd(t.designEnd, 1) : permEnd;
+  const steps = [
+    { n: "01", h: "Design", tag: "Pre-Construction", when: `${mo(t.D)} · ${range(t.designRows[0].m, t.designEnd)}`, d: "Complete plans and BOQ" },
+    { n: "02", h: "Permitting", tag: "Pre-Construction", when: `1 – 2 Months · ${range(permStart, permEnd)}`, d: "Building and ancillary permits" },
+    { n: "03", h: "Mobilization", tag: "Month 1", when: `2 Weeks · ${monthName(t.consStart)}`, d: "Site setup and materials" },
+    { n: "04", h: "Construction", tag: `Months 1 – ${t.M}`, when: range(t.consStart, t.consEnd), d: "Structure, MEPF and finishing" },
+    { n: "05", h: "Closeout", tag: `Month ${t.M}`, when: `Final Month · ${range(t.consEnd, t.postEnd)}`, d: "Punch list, occupancy permit, turnover", last: true }];
+  return `<section class="cj"><h3 class="cj-title">CLIENT JOURNEY</h3><div class="cj-track">${steps.map(s => `<div class="cj-step ${s.last ? "cj-last" : ""}">
+    <span class="cj-n">${s.n}</span><span class="cj-dot"></span><b class="cj-h">${s.h}</b><span class="cj-tag">${s.tag}</span><i class="cj-when">${s.when}</i><span class="cj-d">${s.d}</span></div>`).join("")}</div></section>`;
+}
 function constructionDoc(p, attached) {
   const c = { ...constructionTemplate(), ...(p.content || {}) }, t = buildTimeline(c);
   const ul = s => `<h3 class="cd-h">${s}</h3>`;
@@ -139,6 +156,7 @@ function constructionDoc(p, attached) {
       <div class="pd-meta"><div><b>Project:</b> ${esc(p.title)}</div><div><b>Date:</b> ${longDate(p.proposal_date)}</div>
         <div><b>Location:</b> ${esc(p.location)}</div><div><b>Client:</b> <b>${esc(p.client_name)}</b></div></div>
       <div class="pd-bar">${esc(c.title_bar)}</div>
+      ${cdJourney(t)}
       <p class="pd-intro">${esc(c.intro)}</p>
       <p class="cd-ballpark"><b>Ball park estimate only.</b> The construction figures and schedule in this proposal are for planning, so you know what to expect during construction. They are not a payment schedule. The final construction contract price and billing are agreed after the design is completed, and billing follows the actual progress on site.</p>
       ${ul("ESTIMATED CONSTRUCTION COST")}${costTable(c.build || [], t.consTotal, "Estimated Total Contract Cost:", true)}
