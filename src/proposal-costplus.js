@@ -6,7 +6,7 @@ const CP_KIND = "Cost Plus";
 function costPlusTemplate() {
   return {
     title_bar: "CONSTRUCTION MANAGEMENT AGREEMENT (COST PLUS BASIS)",
-    fee_pct: 10, fee_billing: "monthly", budget: 0, show_breakdown: true,
+    fee_pct: 10, fee_billing: "monthly", budget: 0, owner_budget: 0, show_breakdown: true,
     breakdown: [["A", "General Requirements"], ["B", "Finishing/Tiling Works"], ["C", "Ceiling Works"], ["K", "Finish Carpentry"], ["M", "Basic Cabinet Works"],
       ["N", "Painting Works"], ["O", "Plumbing Works"], ["P", "Electrical Works"]].map(([code, scope]) => ({ code, scope, cost: 0 })), deposit: 0, approval_limit: 50000, pay_days: 7,
     start_month: ym(new Date(new Date().getFullYear(), new Date().getMonth() + 1, 1)), months: 6, warranty_months: 12, notice_days: 15,
@@ -19,6 +19,7 @@ function costPlusTemplate() {
       { h: "Contract Basis", b: "The Owner shall pay the actual Direct Cost of the works plus a Project Management Fee of {fee} of the Direct Cost. No other markup is added to Direct Costs." },
       { h: "Direct Costs", b: "Direct Costs are the materials, labor, subcontracts, equipment rental, mobilization, temporary facilities, site overhead costs and permitting costs actually incurred for the Project, supported by receipts or payroll records. Permit and government fees are passed through at cost and are not subject to the Project Management Fee." },
       { h: "Estimated Budget", b: "The estimated Direct Cost of the Project is {budget}. This is an estimate for planning only and not a fixed contract price. The Contractor shall inform the Owner in writing, before proceeding, when the projected cost is expected to exceed this estimate." },
+      { h: "Owner's Budget", b: "The estimated Direct Cost by scope is a planning guide only and shows the expected cost of each scope of work. The Owner's approved budget of {owner_budget} shall prevail. The Contractor shall plan, procure and carry out the works to achieve the best possible result within this budget, and may adjust the allocation among scopes, specifications and quantities as needed, with the Owner's approval. The Contractor shall not exceed the approved budget without the Owner's prior written approval." },
       { h: "Project Fund", b: "Before mobilization, the Owner shall deposit an initial project fund of {deposit}. The Contractor shall use the fund only for Direct Costs and shall liquidate it with receipts. The Owner shall replenish the fund within {days} days of each replenishment request." },
       { h: "Project Management Fee", b: "The Project Management Fee is billed {billing}, computed on the Direct Costs recorded, and is payable within {days} days of billing." },
       { h: "Owner Approval of Purchases", b: "Any single purchase or subcontract above {approval} requires the Owner's prior approval. Purchases made directly by the Owner are recorded as Direct Costs paid by the Owner and are subject to the Project Management Fee, except permit and government fees." },
@@ -41,7 +42,7 @@ function cpTotal(c) { return Math.round((+c.budget || 0) * (1 + (+c.fee_pct || 0
 function cpFill(text, p, c) {
   const mo = n => `${n} month${+n === 1 ? "" : "s"}`;
   const map = { client: p.client_name || "the Owner", signatory: c.signatory, project: p.title || "Project", location: p.location || "the project site",
-    fee: `${+c.fee_pct || 0}%`, billing: c.fee_billing === "monthly" ? "monthly" : "at project close out", budget: php(+c.budget || 0), deposit: php(+c.deposit || 0),
+    fee: `${+c.fee_pct || 0}%`, billing: c.fee_billing === "monthly" ? "monthly" : "at project close out", budget: php(+c.budget || 0), owner_budget: php(+c.owner_budget || +c.budget || 0), deposit: php(+c.deposit || 0),
     approval: php(+c.approval_limit || 0), days: String(+c.pay_days || 7), start: cpMonth(c.start_month), months: mo(+c.months || 0), warranty: mo(+c.warranty_months || 12), notice: String(+c.notice_days || 15) };
   return esc(text).replace(/\{(\w+)\}/g, (m, k) => map[k] !== undefined ? `<b>${esc(map[k])}</b>` : m);
 }
@@ -62,6 +63,7 @@ function costPlusDoc(p) {
         ${row("Project Management Fee", `${+c.fee_pct || 0}% of Direct Cost (permit and government fees excluded)`)}
         ${row("Fee billing", c.fee_billing === "monthly" ? "Monthly" : "At project close out")}
         ${row("Estimated Direct Cost", `${php(+c.budget || 0)} <span class="cpa-note">(estimate only, not a fixed price)</span>`)}
+        ${+c.owner_budget ? row("Owner's approved budget", `${php(+c.owner_budget)} <span class="cpa-note">(prevails over the estimate)</span>`) : ""}
         ${+c.deposit ? row("Initial project fund", `${php(+c.deposit)} before mobilization`) : ""}
         ${row("Owner approval needed above", php(+c.approval_limit || 0) + " per purchase")}
         ${row("Target start and duration", `${esc(cpMonth(c.start_month))}, about ${+c.months || 0} month${+c.months === 1 ? "" : "s"}`)}
@@ -106,7 +108,7 @@ function drawCostPlusForm() {
   <div class="sec">Key terms</div>
   <div class="fg">${inp("xa-fee", "Project management fee (%)", c.fee_pct, "number", 'min="0" max="100" step="0.01"')}
     <label class="f" for="xa-bill">Fee billing<select id="xa-bill"><option value="monthly" ${c.fee_billing === "monthly" ? "selected" : ""}>Monthly</option><option value="closeout" ${c.fee_billing === "monthly" ? "" : "selected"}>At project close out</option></select></label>
-    ${inp("xa-budget", "Estimated direct cost (₱, from the scope table when filled)", c.budget || "", "number", `min="0" step="0.01" ${cpBreakTotal(c) ? "readonly" : ""}`)}${inp("xa-dep", "Initial project fund (₱, 0 if none)", c.deposit || "", "number", 'min="0" step="0.01"')}
+    ${inp("xa-budget", "Estimated direct cost (₱, from the scope table when filled)", c.budget || "", "number", `min="0" step="0.01" ${cpBreakTotal(c) ? "readonly" : ""}`)}${inp("xa-obud", "Owner's approved budget (₱, blank = same as estimate)", c.owner_budget || "", "number", 'min="0" step="0.01"')}${inp("xa-dep", "Initial project fund (₱, 0 if none)", c.deposit || "", "number", 'min="0" step="0.01"')}
     ${inp("xa-appr", "Owner approval needed above (₱ per purchase)", c.approval_limit, "number", 'min="0" step="0.01"')}${inp("xa-days", "Payment terms (days)", c.pay_days, "number", 'min="0"')}
     ${inp("xa-start", "Target start", c.start_month, "month")}${inp("xa-months", "Estimated duration (months)", c.months, "number", 'min="1" max="60"')}
     ${inp("xa-war", "Warranty (months)", c.warranty_months, "number", 'min="0"')}${inp("xa-notice", "Termination notice (days)", c.notice_days, "number", 'min="0"')}</div>
@@ -121,7 +123,7 @@ function drawCostPlusForm() {
   <div class="calc" id="xa-calc"></div>
   <label class="f" for="xa-scope">Scope of services (one per line)<textarea id="xa-scope" rows="6">${esc((c.scope || []).join("\n"))}</textarea></label>
   <details ${PDRAFT._clOpen ? "open" : ""} id="xa-det"><summary class="small">Terms and conditions, title and signatory</summary>
-    <p class="small muted">Words in curly brackets are filled in from the fields above: {client} {project} {location} {fee} {billing} {budget} {deposit} {approval} {days} {start} {months} {warranty} {notice} {signatory}.</p>
+    <p class="small muted">Words in curly brackets are filled in from the fields above: {client} {project} {location} {fee} {billing} {budget} {owner_budget} {deposit} {approval} {days} {start} {months} {warranty} {notice} {signatory}.</p>
     <div id="xa-clauses">${(c.clauses || []).map((x, i) => `<div class="xa-cl"><span class="pp-no">${i + 1}</span><input data-xc="${i}" data-k="h" value="${esc(x.h)}" aria-label="Clause title"><textarea data-xc="${i}" data-k="b" rows="3" aria-label="Clause text">${esc(x.b)}</textarea>
       <span class="pp-move"><button type="button" class="btn sm" data-a="xa-mv" data-i="${i}" data-d="-1" ${i === 0 ? "disabled" : ""} aria-label="Move clause up">↑</button><button type="button" class="btn sm" data-a="xa-mv" data-i="${i}" data-d="1" ${i === c.clauses.length - 1 ? "disabled" : ""} aria-label="Move clause down">↓</button><button type="button" class="btn sm" data-a="xa-rm" data-i="${i}" aria-label="Remove clause">✕</button></span></div>`).join("")}</div>
     <div class="row"><button type="button" class="btn sm" data-a="xa-add">Add clause</button></div>
@@ -135,7 +137,7 @@ function readCostPlusForm() {
   if (g("xa-title") === undefined) return;
   Object.assign(p, { title: g("xa-title").trim(), location: g("xa-loc").trim(), client_name: g("xa-client").trim(), client_email: g("xa-email").trim(), client_phone: g("xa-phone").trim(),
     proposal_no: g("xa-no").trim(), proposal_date: g("xa-date"), valid_days: +g("xa-valid") || 30 });
-  Object.assign(c, { fee_pct: +g("xa-fee") || 0, fee_billing: g("xa-bill") === "monthly" ? "monthly" : "closeout", budget: +g("xa-budget") || 0, deposit: +g("xa-dep") || 0,
+  Object.assign(c, { fee_pct: +g("xa-fee") || 0, fee_billing: g("xa-bill") === "monthly" ? "monthly" : "closeout", budget: +g("xa-budget") || 0, owner_budget: +g("xa-obud") || 0, deposit: +g("xa-dep") || 0,
     approval_limit: +g("xa-appr") || 0, pay_days: +g("xa-days") || 0, start_month: g("xa-start"), months: +g("xa-months") || 0, warranty_months: +g("xa-war") || 0, notice_days: +g("xa-notice") || 0,
     scope: g("xa-scope").split("\n").map(s => s.trim()).filter(Boolean) });
   document.querySelectorAll("[data-xc]").forEach(e => { const x = c.clauses[+e.dataset.xc]; if (x) x[e.dataset.k] = e.value; });
@@ -151,6 +153,7 @@ function updateCostPlusCalc() {
   const bt = document.getElementById("xa-bdtot"); if (bt) bt.textContent = php(cpBreakTotal(c));
   box.innerHTML = `<div><span>Estimated direct cost</span><b>${php(+c.budget || 0)}</b><span>paid by the Owner at actual cost</span></div>
     <div><span>Estimated PM fee</span><b>${php(fee)}</b><span>${+c.fee_pct || 0}% · billed ${c.fee_billing === "monthly" ? "monthly" : "at close out"}</span></div>
+    ${+c.owner_budget ? `<div><span>Owner's budget</span><b>${php(+c.owner_budget)}</b><span class="${+c.owner_budget < (+c.budget || 0) ? "neg" : ""}">${+c.owner_budget < (+c.budget || 0) ? php((+c.budget || 0) - c.owner_budget) + " below the estimate" : php(c.owner_budget - (+c.budget || 0)) + " above the estimate"} · used as the project budget</span></div>` : ""}
     <div><span>Estimated total</span><b>${php(cpTotal(c))}</b><span>shown as the agreement amount in your tracker</span></div>
     <div><span>Initial fund</span><b>${php(+c.deposit || 0)}</b><span>${+c.deposit ? "becomes the first payment request" : "none"}</span></div>`;
 }
@@ -184,5 +187,5 @@ document.addEventListener("click", async ev => {
     }
   } catch (e) { toast(friendly(e)); el.disabled = false; }
 });
-document.addEventListener("input", e => { if (e.target.closest && e.target.closest("#xa-fee, #xa-bill, #xa-budget, #xa-dep, [data-xb]")) updateCostPlusCalc(); });
+document.addEventListener("input", e => { if (e.target.closest && e.target.closest("#xa-fee, #xa-bill, #xa-budget, #xa-obud, #xa-dep, [data-xb]")) updateCostPlusCalc(); });
 document.addEventListener("change", e => { if (e.target.id === "xa-bill") updateCostPlusCalc(); });

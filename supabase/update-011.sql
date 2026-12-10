@@ -19,7 +19,7 @@ begin
             coalesce(to_date(nullif(p.content ->> 'start_month', '') || '-01', 'YYYY-MM-DD'), current_date),
             'From cost plus agreement ' || p.proposal_no || '.');
     insert into public.project_finance (project_id, design_contract, construction_contract, direct_cost, contract_type, pm_fee_pct, pm_fee_billing)
-    values (new_id, 0, p.total, coalesce((p.content ->> 'budget')::numeric, 0), 'cost_plus', coalesce((p.content ->> 'fee_pct')::numeric, 0),
+    values (new_id, 0, p.total, coalesce(nullif((p.content ->> 'owner_budget')::numeric, 0), (p.content ->> 'budget')::numeric, 0), 'cost_plus', coalesce((p.content ->> 'fee_pct')::numeric, 0),
             case when p.content ->> 'fee_billing' = 'monthly' then 'monthly' else 'closeout' end);
     if coalesce((p.content ->> 'deposit')::numeric, 0) > 0 then
       insert into public.project_milestones (project_id, stage, label, milestone, percent, amount, sort)
