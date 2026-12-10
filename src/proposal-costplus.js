@@ -6,7 +6,9 @@ const CP_KIND = "Cost Plus";
 function costPlusTemplate() {
   return {
     title_bar: "CONSTRUCTION MANAGEMENT AGREEMENT (COST PLUS BASIS)",
-    fee_pct: 10, fee_billing: "monthly", budget: 0, deposit: 0, approval_limit: 50000, pay_days: 7,
+    fee_pct: 10, fee_billing: "monthly", budget: 0, show_breakdown: true,
+    breakdown: [["A", "General Requirements"], ["B", "Finishing/Tiling Works"], ["C", "Ceiling Works"], ["K", "Finish Carpentry"], ["M", "Basic Cabinet Works"],
+      ["N", "Painting Works"], ["O", "Plumbing Works"], ["P", "Electrical Works"]].map(([code, scope]) => ({ code, scope, cost: 0 })), deposit: 0, approval_limit: 50000, pay_days: 7,
     start_month: ym(new Date(new Date().getFullYear(), new Date().getMonth() + 1, 1)), months: 6, warranty_months: 12, notice_days: 15,
     scope: ["Planning, scheduling and coordination of all construction works", "Procurement of materials and equipment at the best available prices",
       "Hiring and supervision of labor and subcontractors", "Quality control, site safety and housekeeping", "Weekly progress reports with photos",
@@ -33,6 +35,8 @@ function costPlusTemplate() {
 }
 function nextCostPlusNo() { const y = new Date().getFullYear(); const n = S.proposals.filter(p => (p.proposal_no || "").startsWith(`CA-${y}-`)).length + 1; return `CA-${y}-${String(n).padStart(3, "0")}`; }
 function cpMonth(m) { if (!m) return "to be agreed"; const [y, mo] = m.split("-").map(Number); return new Date(y, mo - 1, 1).toLocaleDateString("en-PH", { month: "long", year: "numeric" }); }
+function cpBreakTotal(c) { return Math.round((c.breakdown || []).reduce((a, r) => a + (+r.cost || 0), 0) * 100) / 100; }
+function cpNextCode(list) { const used = new Set(list.map(r => (r.code || "").toUpperCase())); for (let i = 0; i < 26; i++) { const L = String.fromCharCode(65 + i); if (!used.has(L)) return L; } return ""; }
 function cpTotal(c) { return Math.round((+c.budget || 0) * (1 + (+c.fee_pct || 0) / 100) * 100) / 100; }
 function cpFill(text, p, c) {
   const mo = n => `${n} month${+n === 1 ? "" : "s"}`;
@@ -63,6 +67,11 @@ function costPlusDoc(p) {
         ${row("Target start and duration", `${esc(cpMonth(c.start_month))}, about ${+c.months || 0} month${+c.months === 1 ? "" : "s"}`)}
         ${row("Payment terms", `Within ${+c.pay_days || 7} days of each request or billing`)}
       </tbody></table>
+      ${c.show_breakdown !== false && (c.breakdown || []).some(r => r.scope) ? `<h3 class="cpa-h">Estimated Direct Cost by Scope</h3>
+      <table class="cpa-bd"><thead><tr><th></th><th>SCOPE OF WORK</th><th>TOTAL COST</th></tr></thead><tbody>
+        ${(c.breakdown || []).filter(r => r.scope).map(r => `<tr><td class="c">${esc(r.code || "")}</td><td><b>${esc(r.scope)}</b></td><td class="r">${(+r.cost || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td></tr>`).join("")}
+        <tr class="cpa-bdt"><td></td><td>TOTAL LABOR &amp; MATERIAL DIRECT COST</td><td class="r">${cpBreakTotal(c).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td></tr></tbody></table>
+      <p class="cpa-note" style="margin:4px 0 0">Estimate for planning only. The Owner pays the actual Direct Cost as recorded.</p>` : ""}
       <h3 class="cpa-h">Scope of Services</h3>
       <ul class="cpa-scope">${(c.scope || []).map(s => `<li>${esc(s)}</li>`).join("")}</ul>
       <h3 class="cpa-h">Terms and Conditions</h3>
@@ -83,6 +92,7 @@ function costPlusForm(p, dup) {
   PDRAFT = p ? JSON.parse(JSON.stringify(p)) : { proposal_no: nextCostPlusNo(), kind: CP_KIND, title: "", location: "", client_name: "", client_email: "", client_phone: "", proposal_date: ymd(new Date()), valid_days: 30, total: 0, content: costPlusTemplate(), status: "draft" };
   if (dup) { delete PDRAFT.id; delete PDRAFT.token; Object.assign(PDRAFT, { proposal_no: nextCostPlusNo(), status: "draft", proposal_date: ymd(new Date()), project_id: null, accepted_name: "", client_note: "", responded_at: null, sent_at: null }); }
   PDRAFT.content = { ...costPlusTemplate(), ...(PDRAFT.content || {}) };
+  if (p && !(p.content || {}).breakdown) PDRAFT.content.breakdown = []; // agreements made before the scope table: start empty, keep their budget
   drawCostPlusForm();
 }
 function drawCostPlusForm() {
@@ -96,10 +106,18 @@ function drawCostPlusForm() {
   <div class="sec">Key terms</div>
   <div class="fg">${inp("xa-fee", "Project management fee (%)", c.fee_pct, "number", 'min="0" max="100" step="0.01"')}
     <label class="f" for="xa-bill">Fee billing<select id="xa-bill"><option value="monthly" ${c.fee_billing === "monthly" ? "selected" : ""}>Monthly</option><option value="closeout" ${c.fee_billing === "monthly" ? "" : "selected"}>At project close out</option></select></label>
-    ${inp("xa-budget", "Estimated direct cost (₱)", c.budget || "", "number", 'min="0" step="0.01"')}${inp("xa-dep", "Initial project fund (₱, 0 if none)", c.deposit || "", "number", 'min="0" step="0.01"')}
+    ${inp("xa-budget", "Estimated direct cost (₱, from the scope table when filled)", c.budget || "", "number", `min="0" step="0.01" ${cpBreakTotal(c) ? "readonly" : ""}`)}${inp("xa-dep", "Initial project fund (₱, 0 if none)", c.deposit || "", "number", 'min="0" step="0.01"')}
     ${inp("xa-appr", "Owner approval needed above (₱ per purchase)", c.approval_limit, "number", 'min="0" step="0.01"')}${inp("xa-days", "Payment terms (days)", c.pay_days, "number", 'min="0"')}
     ${inp("xa-start", "Target start", c.start_month, "month")}${inp("xa-months", "Estimated duration (months)", c.months, "number", 'min="1" max="60"')}
     ${inp("xa-war", "Warranty (months)", c.warranty_months, "number", 'min="0"')}${inp("xa-notice", "Termination notice (days)", c.notice_days, "number", 'min="0"')}</div>
+  <div class="sec">Estimated direct cost by scope</div>
+  <div class="xa-bd-head"><span>Code</span><span>Scope of work</span><span>Total cost (₱)</span><span></span></div>
+  <div id="xa-bd">${(c.breakdown || []).map((r, i) => `<div class="xa-bd"><input data-xb="${i}" data-k="code" value="${esc(r.code || "")}" aria-label="Code" maxlength="4">
+    <input data-xb="${i}" data-k="scope" value="${esc(r.scope || "")}" placeholder="e.g. Masonry Works" aria-label="Scope of work">
+    <input data-xb="${i}" data-k="cost" type="number" min="0" step="0.01" value="${+r.cost || ""}" placeholder="0.00" aria-label="Total cost">
+    <span class="pp-move"><button type="button" class="btn sm" data-a="xa-bmv" data-i="${i}" data-d="-1" ${i === 0 ? "disabled" : ""} aria-label="Move scope up">↑</button><button type="button" class="btn sm" data-a="xa-bmv" data-i="${i}" data-d="1" ${i === c.breakdown.length - 1 ? "disabled" : ""} aria-label="Move scope down">↓</button><button type="button" class="btn sm" data-a="xa-brm" data-i="${i}" aria-label="Remove scope">✕</button></span></div>`).join("")}</div>
+  <div class="row"><button type="button" class="btn sm" data-a="xa-badd">Add scope</button><span class="small">Total labor and material direct cost <b id="xa-bdtot"></b></span>
+    <label class="checkrow" style="margin-left:auto"><input type="checkbox" id="xa-bdshow" ${c.show_breakdown !== false ? "checked" : ""}> Show this breakdown in the agreement</label></div>
   <div class="calc" id="xa-calc"></div>
   <label class="f" for="xa-scope">Scope of services (one per line)<textarea id="xa-scope" rows="6">${esc((c.scope || []).join("\n"))}</textarea></label>
   <details ${PDRAFT._clOpen ? "open" : ""} id="xa-det"><summary class="small">Terms and conditions, title and signatory</summary>
@@ -121,12 +139,16 @@ function readCostPlusForm() {
     approval_limit: +g("xa-appr") || 0, pay_days: +g("xa-days") || 0, start_month: g("xa-start"), months: +g("xa-months") || 0, warranty_months: +g("xa-war") || 0, notice_days: +g("xa-notice") || 0,
     scope: g("xa-scope").split("\n").map(s => s.trim()).filter(Boolean) });
   document.querySelectorAll("[data-xc]").forEach(e => { const x = c.clauses[+e.dataset.xc]; if (x) x[e.dataset.k] = e.value; });
+  document.querySelectorAll("[data-xb]").forEach(e => { const r = c.breakdown[+e.dataset.xb]; if (r) r[e.dataset.k] = e.dataset.k === "cost" ? (+e.value || 0) : e.value; });
+  if (document.getElementById("xa-bdshow")) c.show_breakdown = document.getElementById("xa-bdshow").checked;
+  const bt = cpBreakTotal(c); if (bt) { c.budget = bt; const b = document.getElementById("xa-budget"); if (b) { b.value = bt; b.readOnly = true; } } else { const b = document.getElementById("xa-budget"); if (b) b.readOnly = false; }
   if (g("xa-bar") !== undefined) { c.title_bar = g("xa-bar"); c.closing = g("xa-closing"); c.signatory = g("xa-sign"); c.signatory_title = g("xa-signt"); }
   p.total = cpTotal(c);
 }
 function updateCostPlusCalc() {
   const box = document.getElementById("xa-calc"); if (!box) return;
   readCostPlusForm(); const c = PDRAFT.content, fee = (+c.budget || 0) * (+c.fee_pct || 0) / 100;
+  const bt = document.getElementById("xa-bdtot"); if (bt) bt.textContent = php(cpBreakTotal(c));
   box.innerHTML = `<div><span>Estimated direct cost</span><b>${php(+c.budget || 0)}</b><span>paid by the Owner at actual cost</span></div>
     <div><span>Estimated PM fee</span><b>${php(fee)}</b><span>${+c.fee_pct || 0}% · billed ${c.fee_billing === "monthly" ? "monthly" : "at close out"}</span></div>
     <div><span>Estimated total</span><b>${php(cpTotal(c))}</b><span>shown as the agreement amount in your tracker</span></div>
@@ -150,6 +172,9 @@ document.addEventListener("click", async ev => {
   if (!/^xa-|xprop/.test(a)) return;
   try {
     if (a === "new-xprop") costPlusForm();
+    else if (a === "xa-badd") { readCostPlusForm(); const l = PDRAFT.content.breakdown; l.push({ code: cpNextCode(l), scope: "", cost: 0 }); drawCostPlusForm(); const ins = document.querySelectorAll('[data-xb][data-k="scope"]'); if (ins.length) ins[ins.length - 1].focus(); }
+    else if (a === "xa-brm") { readCostPlusForm(); PDRAFT.content.breakdown.splice(+el.dataset.i, 1); drawCostPlusForm(); }
+    else if (a === "xa-bmv") { readCostPlusForm(); const l = PDRAFT.content.breakdown, i = +el.dataset.i, j = i + +el.dataset.d; if (j >= 0 && j < l.length) [l[i], l[j]] = [l[j], l[i]]; drawCostPlusForm(); }
     else if (a === "xa-add") { readCostPlusForm(); PDRAFT._clOpen = true; PDRAFT.content.clauses.push({ h: "", b: "" }); drawCostPlusForm(); }
     else if (a === "xa-rm") { readCostPlusForm(); PDRAFT._clOpen = true; PDRAFT.content.clauses.splice(+el.dataset.i, 1); drawCostPlusForm(); }
     else if (a === "xa-mv") { readCostPlusForm(); PDRAFT._clOpen = true; const l = PDRAFT.content.clauses, i = +el.dataset.i, j = i + +el.dataset.d; if (j >= 0 && j < l.length) [l[i], l[j]] = [l[j], l[i]]; drawCostPlusForm(); }
@@ -159,5 +184,5 @@ document.addEventListener("click", async ev => {
     }
   } catch (e) { toast(friendly(e)); el.disabled = false; }
 });
-document.addEventListener("input", e => { if (e.target.closest && e.target.closest("#xa-fee, #xa-bill, #xa-budget, #xa-dep")) updateCostPlusCalc(); });
+document.addEventListener("input", e => { if (e.target.closest && e.target.closest("#xa-fee, #xa-bill, #xa-budget, #xa-dep, [data-xb]")) updateCostPlusCalc(); });
 document.addEventListener("change", e => { if (e.target.id === "xa-bill") updateCostPlusCalc(); });

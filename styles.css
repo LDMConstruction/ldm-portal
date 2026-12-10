@@ -524,3 +524,15 @@ div.due.review { border-left-color: var(--warn); }
 .xa-cl { display: grid; grid-template-columns: 26px 200px 1fr auto; gap: 8px; align-items: start; margin-bottom: 8px; }
 .xa-cl input, .xa-cl textarea { background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; font: inherit; color: var(--ink); font-size: 13px; }
 @media (max-width: 720px) { .xa-cl { grid-template-columns: 26px 1fr; } .xa-cl textarea, .xa-cl .pp-move { grid-column: 2; } }
+/* cost plus: direct cost by scope */
+.xa-bd-head, .xa-bd { display: grid; grid-template-columns: 64px 1fr 160px auto; gap: 8px; align-items: center; }
+.xa-bd-head { font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; margin-bottom: 4px; }
+.xa-bd { margin-bottom: 6px; }
+.xa-bd input { background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; font: inherit; color: var(--ink); font-size: 13px; width: 100%; }
+.xa-bd input[data-k=cost] { text-align: right; }
+.cpa .cpa-bd { width: 100%; border-collapse: collapse; font-size: 12.5px; color: #000; }
+.cpa .cpa-bd th, .cpa .cpa-bd td { border: 1px solid #222; padding: 5px 8px; }
+.cpa .cpa-bd th { font-weight: 800; text-align: center; color: #000; letter-spacing: 0; font-size: 12px; background: none; }
+.cpa .cpa-bd td.c { width: 1%; white-space: nowrap; text-align: center; font-weight: 700; }
+.cpa .cpa-bd td.r { text-align: right; width: 28%; }
+.cpa .cpa-bdt td { font-weight: 800; }
