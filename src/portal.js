@@ -34,7 +34,7 @@ function toFinance(d) {
   else if (d.contractType === "lump_sum") { out.contract_type = "lump_sum"; out.pm_fee_pct = 0; }
   return out;
 }
-const fromCost = r => ({ id: r.id, projectId: r.project_id, date: r.date, stage: r.stage, category: r.category, amount: num(r.amount), description: r.description || "", paidFrom: r.paid_from, reimbursed: r.reimbursed, createdBy: r.created_by });
+const fromCost = r => ({ id: r.id, projectId: r.project_id, date: r.date, stage: r.stage, category: catName(r.category), amount: num(r.amount), description: r.description || "", paidFrom: r.paid_from, reimbursed: r.reimbursed, createdBy: r.created_by });
 const fromCol = r => ({ id: r.id, projectId: r.project_id, date: r.date, amount: num(r.amount), stage: r.stage, type: r.type, reference: r.reference || "", mode: r.mode, notes: r.notes || "" });
 const fromPetty = r => ({ id: r.id, employeeId: r.employee_id, projectId: r.project_id, date: r.date, amount: num(r.amount), note: r.note || "", createdBy: r.created_by });
 

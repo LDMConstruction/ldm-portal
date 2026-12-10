@@ -5,7 +5,7 @@
 function ledgerFor(pid) {
   const L = (S.ledger || []).find(x => x.project_id === pid); if (!L) return null;
   const p = S.projects.find(x => x.id === pid) || { id: pid, name: projName(pid) };
-  const costs = (L.costs || []).map(c => ({ ...c, amount: +c.amount || 0 }));
+  const costs = (L.costs || []).map(c => ({ ...c, category: catName(c.category), amount: +c.amount || 0 }));
   const k = (+L.fee_pct || 0) / 100, total = costs.reduce((a, c) => a + c.amount, 0);
   const byClient = costs.filter(c => c.by_client).reduce((a, c) => a + c.amount, 0), ldm = total - byClient;
   const pays = S.collections.filter(c => c.projectId === pid && c.stage !== "Design"), paid = pays.reduce((a, c) => a + c.amount, 0);

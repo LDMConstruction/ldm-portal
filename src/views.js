@@ -12,8 +12,10 @@ const stageOfPhase = ph => (JOURNEY.find(s => s.phases.includes(ph)) || {}).name
 const STATUSES = ["Proposal","Onboarded","Ongoing","On Hold","Completed","Terminated","Unconfirmed"];
 const ACTIVE = new Set(["Onboarded","Ongoing"]);
 const RELEASE_PHASES = new Set(["Finishing","Punchlist","Occupancy Permit","Turnover"]);
-const CATS = ["Mobilization","Temporary Facilities","Materials","Labor","Subcontract","Equipment","Permits & Fees","Overhead","Misc"];
-const DESIGN_CATS = ["Design Manpower","Consultants","Survey & Soil Test","Plans & Printing","Permits & Fees","Transportation","Misc"];
+const CATS = ["Mobilization","Temporary Facilities","Materials","Labor","Subcontract","Equipment","Permitting Cost","Overhead Costs","Misc"];
+const DESIGN_CATS = ["Design Manpower","Consultants","Survey & Soil Test","Plans & Printing","Permitting Cost","Overhead Costs","Transportation","Misc"];
+const CAT_RENAME = { "Permits & Fees": "Permitting Cost", "Overhead": "Overhead Costs" }; // older names still stored on earlier costs
+const catName = c => CAT_RENAME[c] || c;
 const STAGES = ["Design","Construction"];
 const PAY_TYPES = ["Downpayment","Progress billing","Retention release","Final payment","Change order","Other"];
 function colOf(id, st) { return S.collections.filter(c => c.projectId === id && (!st || (c.stage === "Design" ? "Design" : "Construction") === st)).reduce((a, c) => a + (+c.amount || 0), 0); }
