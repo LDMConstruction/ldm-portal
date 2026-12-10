@@ -18,7 +18,7 @@ function fromProject(r, f) {
     onboardDate: r.onboard_date || "", startDate: r.start_date || "", mobilizationDate: r.mobilization_date || "", endDate: r.end_date || "",
     lat: r.lat, lng: r.lng, notes: r.notes || "",
     designContract: dc, constructionContract: cc, contract: dc + cc, designCost: num(f.design_cost), estCost: num(f.direct_cost),
-    contractType: f.contract_type || "lump_sum", feePct: num(f.pm_fee_pct) };
+    contractType: f.contract_type || "lump_sum", feePct: num(f.pm_fee_pct), feeBilling: f.pm_fee_billing || "closeout" };
 }
 function toProject(d) {
   return { name: d.name, client_name: d.client || "", contact: d.contact || "", scope: d.scope || "", location: d.location || "",
@@ -30,7 +30,7 @@ function toFinance(d) {
   const design = num(d.designContract);
   const constr = d.constructionContract !== undefined && d.constructionContract !== "" ? num(d.constructionContract) : Math.max(0, num(d.contract) - design);
   const out = { design_contract: design, construction_contract: constr, design_cost: num(d.designCost), direct_cost: num(d.estCost) };
-  if (d.contractType === "cost_plus" || (d.contractType && d.contractType !== "lump_sum") || num(d.feePct)) { out.contract_type = d.contractType || "lump_sum"; out.pm_fee_pct = num(d.feePct); }
+  if (d.contractType === "cost_plus" || (d.contractType && d.contractType !== "lump_sum") || num(d.feePct)) { out.contract_type = d.contractType || "lump_sum"; out.pm_fee_pct = num(d.feePct); if (d.contractType === "cost_plus" && d.feeBilling) out.pm_fee_billing = d.feeBilling === "monthly" ? "monthly" : "closeout"; }
   else if (d.contractType === "lump_sum") { out.contract_type = "lump_sum"; out.pm_fee_pct = 0; }
   return out;
 }

@@ -9,7 +9,7 @@ function ledgerFor(pid) {
   const k = (+L.fee_pct || 0) / 100, total = costs.reduce((a, c) => a + c.amount, 0);
   const byClient = costs.filter(c => c.by_client).reduce((a, c) => a + c.amount, 0), ldm = total - byClient;
   const pays = S.collections.filter(c => c.projectId === pid && c.stage !== "Design"), paid = pays.reduce((a, c) => a + c.amount, 0);
-  return { p, costs, k, feePct: +L.fee_pct || 0, budget: +L.budget || 0, total, byClient, ldm, fee: Math.round(total * k * 100) / 100, pays, paid, bal: ldm - paid };
+  return { p, costs, k, monthly: L.fee_billing === "monthly", feePct: +L.fee_pct || 0, budget: +L.budget || 0, total, byClient, ldm, fee: Math.round(total * k * 100) / 100, pays, paid, bal: ldm - paid };
 }
 
 function vLedger() {
@@ -31,7 +31,7 @@ function vLedger() {
   <div class="lg-print"><img src="logo.png" alt="LDM Construction"><div><b>STATEMENT OF PROJECT COSTS</b><span>${esc(L.p.name)}${L.p.client ? " · " + esc(L.p.client) : ""}</span><span>As of ${fmtD(ymd(new Date()))}</span></div></div>
   <div class="grid-tiles lg-tiles">
     ${tile("Direct cost to date", L.total, `${L.costs.length} item${L.costs.length === 1 ? "" : "s"}`)}
-    ${tile(`PM fee (${L.feePct}%)`, L.fee, "Billed at project close out")}
+    ${tile(`PM fee (${L.feePct}%)`, L.fee, L.monthly ? "Billed monthly" : "Billed at project close out")}
     ${tile("Total project cost to date", L.total + L.fee, "Direct cost + PM fee", "hi")}
     ${tile(`Paid directly by ${you.toLowerCase()}`, L.byClient, "Costs settled with suppliers")}
     ${tile("Payments to LDM", L.paid, `${L.pays.length} payment${L.pays.length === 1 ? "" : "s"}`)}
@@ -41,7 +41,7 @@ function vLedger() {
       <tr><td>Direct costs paid by LDM</td><td class="num">${peso(L.ldm)}</td></tr>
       <tr><td>Less payments received</td><td class="num">(${peso(L.paid)})</td></tr>
       <tr class="due"><td>${L.bal >= 0 ? "Direct cost balance due" : "Advance on hand (unused funds)"}</td><td class="num">${peso(Math.abs(L.bal))}</td></tr>
-      <tr><td>PM fee to date (${L.feePct}% of ${peso(L.total)}), due at close out</td><td class="num">${peso(L.fee)}</td></tr>
+      <tr><td>PM fee to date (${L.feePct}% of ${peso(L.total)})${L.monthly ? ", billed monthly" : ", due at close out"}</td><td class="num">${peso(L.fee)}</td></tr>
       <tr class="due"><td>${L.bal + L.fee >= 0 ? "Total if settled today" : "Advance remaining after the PM fee"}</td><td class="num">${peso(Math.abs(L.bal + L.fee))}</td></tr></tbody></table>
       ${L.budget ? (() => { const pct = Math.round(L.total / L.budget * 100); return `<div class="lg-budget"><div class="row" style="justify-content:space-between"><span class="small"><b>Estimated budget</b> ${peso(L.budget)}</span><span class="small ${pct > 100 ? "neg" : "muted"}">${pct}% used · ${L.total > L.budget ? peso(L.total - L.budget) + " over" : peso(L.budget - L.total) + " left"}</span></div><div class="dbar"><i style="width:${Math.min(100, pct)}%;${pct > 100 ? "background:var(--bad)" : ""}"></i></div></div>`; })() : ""}
     </div>
@@ -49,13 +49,13 @@ function vLedger() {
   </div>
   <div class="card"><div class="row" style="justify-content:space-between"><h2>All costs${cat ? ` · ${esc(cat)}` : ""}</h2><div class="row no-print">${cat ? `<button class="btn sm" data-a="lg-cat" data-c="">Show all categories</button>` : ""}</div></div>
     ${months.length ? months.map(m => { const rows = shown.filter(c => c.date.slice(0, 7) === m), sub = rows.reduce((a, c) => a + c.amount, 0);
-      return `<div class="lg-month"><div class="lg-mh"><b>${mName(m)}</b><span>${rows.length} item${rows.length === 1 ? "" : "s"} · <b>${peso(sub)}</b></span></div>
+      return `<div class="lg-month"><div class="lg-mh"><b>${mName(m)}</b><span>${rows.length} item${rows.length === 1 ? "" : "s"} · <b>${peso(sub)}</b>${L.monthly && !cat ? ` · PM fee ${L.feePct}% <b>${peso(Math.round(sub * L.k * 100) / 100)}</b> · month total <b>${peso(Math.round(sub * (1 + L.k) * 100) / 100)}</b>` : ""}</span></div>
       <table class="lg-t"><thead><tr><th>Date</th><th>Category</th><th>Description</th><th>Paid by</th><th class="num">Amount</th></tr></thead><tbody>
       ${rows.map(c => `<tr><td class="small">${fmtD(c.date)}</td><td class="small">${esc(c.category)}</td><td>${esc(c.description || "—")}</td><td class="small">${c.by_client ? `<span class="chip Proposal">${you}</span>` : "LDM"}</td><td class="num">${peso(c.amount)}</td></tr>`).join("")}</tbody></table></div>`; }).join("")
     : `<div class="empty">No costs ${cat ? "in this category" : "logged yet"}.</div>`}
     ${shown.length ? `<p class="small" style="text-align:right;margin:10px 0 0">${cat ? esc(cat) + " total" : "Total direct cost"} <b>${peso(shown.reduce((a, c) => a + c.amount, 0))}</b></p>` : ""}
   </div>
-  ${owner ? `<p class="small muted no-print">The client sees this same page under Project Costs. Log costs in Monthly Costs as usual (stage Construction); costs the client paid directly use "Paid from: client". Bill the PM fee at close out with a one off payment request in Billing & Payments.</p>` : ""}`;
+  ${owner ? `<p class="small muted no-print">The client sees this same page under Project Costs. Log costs in Monthly Costs as usual (stage Construction); costs the client paid directly use "Paid from: client". ${L.monthly ? "This project bills the PM fee monthly: each month shows its fee and month total; send them as one off payment requests in Billing & Payments." : "Bill the PM fee at close out with a one off payment request in Billing & Payments."} Change this in the project's PM fee billing setting.</p>` : ""}`;
 }
 
 document.addEventListener("click", e => {

@@ -36,6 +36,7 @@ When the portal gets new features, run the matching update file once in the SQL 
 | `supabase/update-007.sql` | Construction proposals are ball park figures: one link for design plus construction ball park; onboarding creates design payments only |
 | `supabase/update-008.sql` | Design fee computation saved with each proposal, visible to the owner only |
 | `supabase/update-009.sql` | Cost plus contracts: direct cost + PM fee %, and clients see every construction cost (Project Costs) |
+| `supabase/update-010.sql` | Cost plus PM fee billing per project: monthly or at close out |
 
 Update files are safe to run again if you're not sure whether you already ran one.
 
