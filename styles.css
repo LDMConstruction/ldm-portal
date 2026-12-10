@@ -336,7 +336,7 @@ input[type=month] { background: var(--panel); border: 1px solid var(--line); bor
 .pd-scope, .pd-pay { width: 100%; border-collapse: collapse; font-size: 11.5px; }
 .pd-scope th, .pd-pay th { background: var(--pnavy); color: #fff; font-size: 11px; padding: 3px 6px; text-align: center; border: 1px solid #fff; text-transform: none; letter-spacing: 0; }
 .pd-scope td, .pd-pay td { border: 1px solid #9aa0ab; padding: 3px 6px; vertical-align: middle; color: #000; }
-.pd-scope td.c { text-align: center; width: 36px; }
+.pd-scope td.c, .pd-scope th:first-child { text-align: center; width: 1%; white-space: nowrap; padding-left: 8px; padding-right: 8px; }
 .pd-scope td:nth-child(2) { width: 32%; }
 .pd-total td { background: #f6c000; font-weight: 700; text-align: right; color: #000; }
 .pd-total td:last-child { color: #d10000; }
@@ -508,3 +508,6 @@ div.due.review { border-left-color: var(--warn); }
   .lg-tiles { grid-template-columns: repeat(5, 1fr) !important; } .lg-tiles .tile { padding: 8px; } .lg-tiles .v { font-size: 15px; }
   .lg-grid { grid-template-columns: 1fr 1fr !important; } .lg-month { break-inside: avoid; }
 }
+
+.pp-move { display: flex; gap: 4px; }
+.pp-move .btn { padding: 4px 8px; }

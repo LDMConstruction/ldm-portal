@@ -13,9 +13,11 @@ function designTemplate() {
     intro: "We are pleased to submit our price proposal for the project mentioned above. Please find herewith our price proposal based on the following scope of works and terms and conditions for your evaluation and consideration.",
     items: [
       { item: "Architectural Plan", scopes: ["Perspective", "Floor Plan", "Reflected Ceiling Plan", "Elevations & Sections", "Schedule of Doors & Windows", "Miscellaneous Details"] },
+      { item: "Interior Design", scopes: ["Basic Interior Perspectives"] },
       { item: "Structural Plan", scopes: ["Foundation Plan", "Structural Framing Plan", "Beam & Column Details", "Stair Details", "Roof Framing Plan"] },
       { item: "Electrical Plan", scopes: ["Power & Lighting Layout", "Load Schedule & Single Line Diagram", "General Notes & Specifications"] },
       { item: "Plumbing & Sanitary Plan", scopes: ["Waterline Plumbing Layout", "Sanitary Plumbing Layout", "Schematic Plumbing Layout", "Septic Vault Details"] },
+      { item: "Mechanical Plan", scopes: ["Airconditioning Layout", "Ventilation Layout", "Minor Equipment Layout"] },
       { item: "Bill of Quantities", scopes: ["Detailed Cost Estimate"] },
       { item: "Sign & Seal of Plans", scopes: ["Sign & Seal of Professionals"] },
       { item: "Printing", scopes: ["8 Sets of Blueprint of Complete set of plans"] }
@@ -260,7 +262,7 @@ function drawProposalForm() {
   ${calcSection(p)}
   <div class="sec">Scope of work</div>
   <div class="pp-items">${c.items.map((it, i) => `<div class="pp-item"><span class="pp-no">${ROMAN[i] || i + 1}</span><input data-pi="${i}" data-k="item" value="${esc(it.item)}" aria-label="Item" placeholder="Item">
-    <textarea data-pi="${i}" data-k="scopes" rows="${Math.max(2, (it.scopes || []).length)}" aria-label="Scope, one per line" placeholder="Scope, one per line">${esc((it.scopes || []).join("\n"))}</textarea><button type="button" class="btn sm" data-a="pp-rmitem" data-i="${i}" aria-label="Remove item">✕</button></div>`).join("")}</div>
+    <textarea data-pi="${i}" data-k="scopes" rows="${Math.max(2, (it.scopes || []).length)}" aria-label="Scope, one per line" placeholder="Scope, one per line">${esc((it.scopes || []).join("\n"))}</textarea><span class="pp-move"><button type="button" class="btn sm" data-a="pp-mvitem" data-i="${i}" data-d="-1" aria-label="Move item up" ${i === 0 ? "disabled" : ""}>↑</button><button type="button" class="btn sm" data-a="pp-mvitem" data-i="${i}" data-d="1" aria-label="Move item down" ${i === c.items.length - 1 ? "disabled" : ""}>↓</button><button type="button" class="btn sm" data-a="pp-rmitem" data-i="${i}" aria-label="Remove item">✕</button></span></div>`).join("")}</div>
   <button type="button" class="btn sm" data-a="pp-additem" style="align-self:flex-start">Add item</button>
   <div class="fg">${inp("pp-total", "Total contract cost (PHP)", p.total || "", "number", 'min="0" step="0.01"')}${inp("pp-vat", "Note under the total", c.vat_note)}</div>
   <div class="sec">Payment schedule</div>
@@ -386,6 +388,7 @@ document.addEventListener("click", async ev => {
       if (calcIsC()) { const l = calcDesignLine(PDRAFT.content); l.qty = 1; l.unit = l.unit || "lot"; l.rate = tot; drawConstructionForm(); toast("Design services cost updated"); }
       else { document.getElementById("pp-total").value = tot; updatePropCalc(); drawCalcRows(); toast("Total contract cost updated"); } }
     else if (a === "pp-additem") { readProposalForm(); PDRAFT.content.items.push({ item: "", scopes: [] }); drawProposalForm(); }
+    else if (a === "pp-mvitem") { readProposalForm(); const it = PDRAFT.content.items, i = +el.dataset.i, j = i + +el.dataset.d; if (j >= 0 && j < it.length) { [it[i], it[j]] = [it[j], it[i]]; } drawProposalForm(); }
     else if (a === "pp-rmitem") { readProposalForm(); PDRAFT.content.items.splice(+el.dataset.i, 1); drawProposalForm(); }
     else if (a === "pp-addpay") { readProposalForm(); PDRAFT.content.payments.push({ label: ORD(PDRAFT.content.payments.length + 1) + " Payment", pct: 0, milestone: "" }); drawProposalForm(); }
     else if (a === "pp-rmpay") { readProposalForm(); PDRAFT.content.payments.splice(+el.dataset.i, 1); drawProposalForm(); }
