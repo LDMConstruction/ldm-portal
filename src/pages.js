@@ -41,7 +41,8 @@ async function paginate(doc) {
   const srcBody = isP ? doc.querySelector(".pd-body") : doc;
   const blocks = [...srcBody.children].filter(n => !n.matches(".pd-head, .pd-foot, .rd-addr"));
   const book = document.createElement("div"); book.className = "pages";
-  doc.after(book);
+  const wrap = document.createElement("div"); wrap.className = "pgwrap"; wrap.appendChild(book);
+  doc.after(wrap);
   const bodyClass = [...doc.classList].join(" ");
   const pages = []; let cur;
   const newPage = () => {
@@ -88,10 +89,61 @@ async function paginate(doc) {
   const n = book.children.length;
   [...book.children].forEach((p, i) => { p.querySelector(".pg-no").textContent = `Page ${i + 1} of ${n}`; });
   doc.remove();
-  if (typeof queueFit === "function") queueFit();
+  fitPages();
 }
 
 function paginateAll() { document.querySelectorAll(".pdoc:not(.pg-body), .report-doc:not(.pg-body)").forEach(d => { if (!d.closest(".pages") && d.getClientRects().length) paginate(d); }); }
 let pgQueued = false;
 new MutationObserver(() => { if (pgQueued) return; pgQueued = true; requestAnimationFrame(() => { pgQueued = false; if (document.querySelector(".pdoc:not(.pg-body), .report-doc:not(.pg-body)")) paginateAll(); }); })
   .observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
+
+/* Fit pages to narrow screens with a transform (works in every phone browser), keeping the layout identical. */
+function fitPages() {
+  document.querySelectorAll(".pgwrap").forEach(wrap => {
+    const book = wrap.firstElementChild; if (!book) return;
+    book.style.transform = ""; wrap.style.height = ""; wrap.style.width = "";
+    const host = wrap.parentElement, cs = getComputedStyle(host);
+    const avail = host.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), w = book.offsetWidth;
+    if (!(avail > 0) || w <= avail + 1) return;
+    const s = avail / w;
+    book.style.transform = `scale(${s})`; wrap.style.width = Math.floor(w * s) + "px"; wrap.style.height = Math.ceil(book.offsetHeight * s) + "px";
+  });
+}
+
+/* Save as PDF. Computers use the browser's print dialog; phones (where print often does nothing, e.g. inside Messenger)
+   get a real PDF file made from the same A4 pages. */
+const PDF_LIBS = ["assets/vendor/html2canvas.min.js", "assets/vendor/jspdf.umd.min.js"];
+const loadScript = src => new Promise((res, rej) => { if ([...document.scripts].some(s => s.src.endsWith(src))) return res(); const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("Could not load " + src)); document.head.appendChild(s); });
+function pdfName() {
+  const t = (document.querySelector("main .head h1") || {}).textContent || (document.querySelector(".pg-body .pd-meta") ? "LDM Proposal" : "LDM Document");
+  return ("LDM " + t).replace(/[\\/:*?"<>|]+/g, "").replace(/\s+/g, " ").trim().slice(0, 90) + ".pdf";
+}
+async function savePdf() {
+  const books = [...document.querySelectorAll(".pages")];
+  const phone = matchMedia("(pointer: coarse)").matches || innerWidth <= 900;
+  if (!books.length || !phone) { window.print(); return; }
+  const cover = document.createElement("div"); cover.className = "pdf-busy"; cover.textContent = "Preparing your PDF…"; document.body.appendChild(cover);
+  try {
+    for (const src of PDF_LIBS) await loadScript(src);
+    books.forEach(b => { b.style.transform = ""; b.parentElement.style.height = ""; b.parentElement.style.width = ""; });
+    const pdf = new window.jspdf.jsPDF({ unit: "mm", format: "a4", compress: true });
+    const pages = books.flatMap(b => [...b.children]);
+    for (let i = 0; i < pages.length; i++) {
+      cover.textContent = `Preparing your PDF… page ${i + 1} of ${pages.length}`;
+      const canvas = await html2canvas(pages[i], { scale: 2, useCORS: true, backgroundColor: "#ffffff", logging: false, windowWidth: 1200 });
+      if (i) pdf.addPage();
+      pdf.addImage(canvas.toDataURL("image/jpeg", 0.9), "JPEG", 0, 0, 210, 297);
+    }
+    const name = pdfName(), blob = pdf.output("blob");
+    const file = typeof File === "function" ? new File([blob], name, { type: "application/pdf" }) : null;
+    if (file && navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e && e.name === "AbortError") return; } }
+    const url = URL.createObjectURL(blob), a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (e) { console.error(e); cover.remove(); fitPages(); try { window.print(); } catch (_) {} alertMsg("If no PDF appeared, open this link in Chrome or Safari and tap Print or save as PDF again."); }
+  finally { cover.remove(); fitPages(); }
+}
+function alertMsg(m) { if (typeof toast === "function") toast(m); else alert(m); }
+document.addEventListener("click", e => { const el = e.target.closest && e.target.closest('[data-a="print"], [data-a="pub-print"]'); if (!el) return; e.preventDefault(); e.stopImmediatePropagation(); savePdf(); }, true);
+addEventListener("resize", () => requestAnimationFrame(fitPages));
+addEventListener("beforeprint", () => document.querySelectorAll(".pgwrap").forEach(w => { w.style.height = ""; w.style.width = ""; if (w.firstElementChild) w.firstElementChild.style.transform = ""; }));
+addEventListener("afterprint", () => requestAnimationFrame(fitPages));

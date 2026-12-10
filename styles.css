@@ -536,7 +536,7 @@ div.due.review { border-left-color: var(--warn); }
 .cpa .cpa-bdt td { font-weight: 800; }
 
 /* documents keep their desktop layout on every screen and are scaled down to fit (see fitDocs in portal.js) */
-@media print { .pages { zoom: 1 !important; } }
+@media print { .pages { transform: none !important; } .pgwrap { width: auto !important; height: auto !important; } }
 
 /* ---------- A4 pages (src/pages.js) ---------- */
 .pages { width: 210mm; flex-shrink: 0; display: flex; flex-direction: column; gap: 18px; }
@@ -560,3 +560,8 @@ div.due.review { border-left-color: var(--warn); }
   #public .pub, main { padding: 0 !important; gap: 0 !important; }
   .pd-attach { display: none; }
 }
+
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; } /* phones must not enlarge text inside documents */
+.pgwrap { flex-shrink: 0; }
+.pages { transform-origin: top left; }
+.pdf-busy { position: fixed; inset: 0; z-index: 9999; background: rgba(255, 255, 255, .92); display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 16px; color: #111; }
