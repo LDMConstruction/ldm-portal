@@ -14,6 +14,7 @@ const ACTIVE = new Set(["Onboarded","Ongoing"]);
 const RELEASE_PHASES = new Set(["Finishing","Punchlist","Occupancy Permit","Turnover"]);
 const CATS = ["Mobilization","Temporary Facilities","Materials","Labor","Subcontract","Equipment","Permitting Cost","Overhead Costs","Misc"];
 const DESIGN_CATS = ["Design Manpower","Consultants","Survey & Soil Test","Plans & Printing","Permitting Cost","Overhead Costs","Transportation","Misc"];
+const NO_FEE_CATS = ["Permitting Cost"]; // cost plus: permit fees are passed through without the PM fee
 const CAT_RENAME = { "Permits & Fees": "Permitting Cost", "Overhead": "Overhead Costs" }; // older names still stored on earlier costs
 const catName = c => CAT_RENAME[c] || c;
 const STAGES = ["Design","Construction"];
@@ -83,10 +84,11 @@ function fin(p) {
   const profit = contract - est, ok = est > 0 && contract > 0;
   const spent = actual + designActual, runConstr = est - spent, runDesign = 0;
   let running = est - spent, actualProfit = profit + running, receivable = contract - collected;
-  const cp = p.contractType === "cost_plus", k = (+p.feePct || 0) / 100, fee = actual * k;
+  const cp = p.contractType === "cost_plus", k = (+p.feePct || 0) / 100;
+  const noFeeC = cp ? S.costs.filter(c => c.projectId === p.id && c.stage !== "Design" && NO_FEE_CATS.includes(c.category)).reduce((a, c) => a + c.amount, 0) : 0, fee = (actual - noFeeC) * k;
   if (cp) { // cost plus: client pays every direct cost plus the PM fee, so the fee is the construction profit
     const r2 = v => Math.round(v * 100) / 100, cpPlan = r2(est * (1 + k)), cpContract = r2(designC + cpPlan);
-    actualProfit = r2(designC + actual * (1 + k) - spent); receivable = r2(designC + actual * (1 + k) - collected);
+    actualProfit = r2(designC + actual + fee - spent); receivable = r2(designC + actual + fee - collected);
     return { contract: cpContract, designC, constrC: cpPlan, est, actual, designActual, designBudget, designBasis, designProfit, constrProfit: est * k, spent, ok: est > 0, runConstr: est - spent, runDesign, running, actualProfit, collected, collectedD, collectedC, projCost, profit: r2(cpContract - est), margin: cpContract ? (cpContract - est) / cpContract : null, receivable, costPlus: true, feePct: +p.feePct || 0, fee: r2(fee) };
   }
   return { contract, designC, constrC, est, actual, designActual, designBudget, designBasis, designProfit, constrProfit, spent, ok, runConstr, runDesign, running, actualProfit, collected, collectedD, collectedC, projCost, profit, margin: contract ? profit / contract : null, receivable };
