@@ -80,8 +80,14 @@ function fin(p) {
   const projCost = est + designBasis;
   const profit = contract - est, ok = est > 0 && contract > 0;
   const spent = actual + designActual, runConstr = est - spent, runDesign = 0;
-  const running = est - spent, actualProfit = profit + running;
-  return { contract, designC, constrC, est, actual, designActual, designBudget, designBasis, designProfit, constrProfit, spent, ok, runConstr, runDesign, running, actualProfit, collected, collectedD, collectedC, projCost, profit, margin: contract ? profit / contract : null, receivable: contract - collected };
+  let running = est - spent, actualProfit = profit + running, receivable = contract - collected;
+  const cp = p.contractType === "cost_plus", k = (+p.feePct || 0) / 100, fee = actual * k;
+  if (cp) { // cost plus: client pays every direct cost plus the PM fee, so the fee is the construction profit
+    const r2 = v => Math.round(v * 100) / 100, cpPlan = r2(est * (1 + k)), cpContract = r2(designC + cpPlan);
+    actualProfit = r2(designC + actual * (1 + k) - spent); receivable = r2(designC + actual * (1 + k) - collected);
+    return { contract: cpContract, designC, constrC: cpPlan, est, actual, designActual, designBudget, designBasis, designProfit, constrProfit: est * k, spent, ok: est > 0, runConstr: est - spent, runDesign, running, actualProfit, collected, collectedD, collectedC, projCost, profit: r2(cpContract - est), margin: cpContract ? (cpContract - est) / cpContract : null, receivable, costPlus: true, feePct: +p.feePct || 0, fee: r2(fee) };
+  }
+  return { contract, designC, constrC, est, actual, designActual, designBudget, designBasis, designProfit, constrProfit, spent, ok, runConstr, runDesign, running, actualProfit, collected, collectedD, collectedC, projCost, profit, margin: contract ? profit / contract : null, receivable };
 }
 function isLate(p) { const e = parseD(p.endDate); return e && e < today() && p.status !== "Completed"; }
 function chip(st) { return `<span class="chip ${esc(String(st || "").replace(/\s/g, ""))}">${esc(st || "—")}</span>`; }
@@ -543,8 +549,11 @@ function projectForm(p) {
     <label class="f" for="f-mob">Site mobilization<input id="f-mob" name="mobilizationDate" type="date" value="${esc(p.mobilizationDate)}"></label>
     <label class="f" for="f-end">Target completion<input id="f-end" name="endDate" type="date" value="${esc(p.endDate)}"></label>
     <div class="sec">Project cost</div>
-    ${(() => { const f0 = fin(p); return `<label class="f" for="f-dcon">Design contract cost (₱)<input id="f-dcon" name="designContract" type="number" min="0" step="0.01" value="${f0.designC || ""}"></label>
-    <label class="f" for="f-ccon">Construction contract cost (₱)<input id="f-ccon" name="constructionContract" type="number" min="0" step="0.01" value="${f0.constrC || ""}"></label>`; })()}
+    ${(() => { const f0 = fin(p), cp = p.contractType === "cost_plus"; return `<label class="f" for="f-ctype">Construction contract type<select id="f-ctype" name="contractType"><option value="lump_sum" ${cp ? "" : "selected"}>Lump sum (fixed contract price)</option><option value="cost_plus" ${cp ? "selected" : ""}>Cost plus (direct cost + PM fee)</option></select></label>
+    <label class="f cp-only" for="f-fee" ${cp ? "" : "hidden"}>Project management fee (% of direct cost)<input id="f-fee" name="feePct" type="number" min="0" max="100" step="0.01" value="${p.feePct || ""}" placeholder="e.g. 10"></label>
+    <label class="f" for="f-dcon">Design contract cost (₱)<input id="f-dcon" name="designContract" type="number" min="0" step="0.01" value="${f0.designC || ""}"></label>
+    <label class="f ls-only" for="f-ccon" ${cp ? "hidden" : ""}>Construction contract cost (₱)<input id="f-ccon" name="constructionContract" type="number" min="0" step="0.01" value="${cp ? "" : f0.constrC || ""}"></label>
+    <p class="small muted cp-only wide" ${cp ? "" : "hidden"} style="margin:0">Cost plus: the client pays every construction cost you log, plus the PM fee. Enter the estimated direct cost below as the client's budget; the construction contract is computed as budget + fee. Clients see every construction cost under <b>Project Costs</b>.</p>`; })()}
     <label class="f" for="f-dcost">Computed design cost (₱)<input id="f-dcost" name="designCost" type="number" min="0" step="0.01" value="${p.designCost || ""}" placeholder="${p.id && stageCost(p.id, "Design") ? "Actual so far " + peso(stageCost(p.id, "Design")) : ""}"></label>
     <label class="f" for="f-est">Computed direct cost, construction (₱)<input id="f-est" name="estCost" type="number" min="0" step="0.01" value="${p.estCost || ""}"></label>
     ${p.id ? `<div class="f" style="font-size:13px"><span class="muted" style="font-weight:600">Collected so far</span><b style="font:700 18px var(--display)">${peso(fin(p).collected)}</b><button type="button" class="btn sm" data-a="col-for" data-id="${p.id}">Record a collection</button></div>` : ""}
@@ -605,7 +614,8 @@ document.addEventListener("click", async ev => {
   else if (a === "pick-month") { S.costMonth = el.dataset.m; render(); }
   else if (a === "save-project") {
     const f = document.getElementById("pf"); if (!f.reportValidity()) return;
-    const d = formData("pf"); ["designContract", "constructionContract", "designCost", "estCost"].forEach(k => d[k] = d[k] === "" ? 0 : +d[k]);
+    const d = formData("pf"); ["designContract", "constructionContract", "designCost", "estCost", "feePct"].forEach(k => d[k] = d[k] === "" || d[k] === undefined ? 0 : +d[k]);
+    if (d.contractType === "cost_plus") d.constructionContract = Math.round(d.estCost * (1 + d.feePct / 100) * 100) / 100; else d.feePct = 0;
     d.contract = d.designContract + d.constructionContract;
     const pp = {}, na = [];
     PHASES.forEach((ph, i) => { pp[ph] = Math.max(0, Math.min(100, +document.getElementById("fn-" + i).value || 0)); if (!document.getElementById("fa-" + i).checked) na.push(ph); });
@@ -652,3 +662,5 @@ document.addEventListener("change", async e => {
   if (t.dataset.set) { const v = Math.max(t.dataset.set === "releaseMonths" ? 0 : 1, +t.value || 0); if (v !== +S.settings[t.dataset.set]) { S.settings = { ...S.settings, [t.dataset.set]: v }; render(); await write("settings/main", S.settings); } }
 });
 
+
+document.addEventListener("change", e => { if (e.target.id === "f-ctype") { const cp = e.target.value === "cost_plus"; document.querySelectorAll("#pf .cp-only").forEach(x => x.hidden = !cp); document.querySelectorAll("#pf .ls-only").forEach(x => x.hidden = cp); } });

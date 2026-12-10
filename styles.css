@@ -491,3 +491,20 @@ div.due.review { border-left-color: var(--warn); }
 .cj-last .cj-dot { border-color: #c9a54e; box-shadow: inset 0 0 0 3px #fff, inset 0 0 0 9px #c9a54e; }
 .cj-last .cj-tag { background: #f6eedb; }
 @media (max-width: 640px) { .cj-track { grid-template-columns: 1fr; gap: 12px; } .cj-track::before { display: none; } }
+/* cost plus ledger */
+.lg-tiles { margin-bottom: 16px; }
+.lg-grid { margin-bottom: 16px; }
+.lg-sum td { padding: 7px 4px; }
+.lg-budget { margin-top: 14px; }
+.lg-month { margin-top: 14px; }
+.lg-mh { display: flex; justify-content: space-between; align-items: baseline; padding: 6px 0; border-bottom: 2px solid var(--ink); font-size: 14px; }
+.lg-t { width: 100%; font-size: 13px; }
+.lg-t td, .lg-t th { padding: 6px 4px; }
+.lg-print { display: none; }
+@media print {
+  .lg-print { display: flex; align-items: center; gap: 16px; border-bottom: 2px solid #000; padding-bottom: 10px; margin-bottom: 14px; }
+  .lg-print img { height: 46px; }
+  .lg-print div { display: flex; flex-direction: column; font-size: 12px; } .lg-print b { font-size: 15px; letter-spacing: .5px; }
+  .lg-tiles { grid-template-columns: repeat(5, 1fr) !important; } .lg-tiles .tile { padding: 8px; } .lg-tiles .v { font-size: 15px; }
+  .lg-grid { grid-template-columns: 1fr 1fr !important; } .lg-month { break-inside: avoid; }
+}

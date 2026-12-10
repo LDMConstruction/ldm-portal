@@ -17,7 +17,8 @@ function fromProject(r, f) {
     status: r.status, phase: r.phase || "", progress: r.progress || 0, phaseProgress: pp, phasesNA: r.phases_na || [],
     onboardDate: r.onboard_date || "", startDate: r.start_date || "", mobilizationDate: r.mobilization_date || "", endDate: r.end_date || "",
     lat: r.lat, lng: r.lng, notes: r.notes || "",
-    designContract: dc, constructionContract: cc, contract: dc + cc, designCost: num(f.design_cost), estCost: num(f.direct_cost) };
+    designContract: dc, constructionContract: cc, contract: dc + cc, designCost: num(f.design_cost), estCost: num(f.direct_cost),
+    contractType: f.contract_type || "lump_sum", feePct: num(f.pm_fee_pct) };
 }
 function toProject(d) {
   return { name: d.name, client_name: d.client || "", contact: d.contact || "", scope: d.scope || "", location: d.location || "",
@@ -28,7 +29,10 @@ function toProject(d) {
 function toFinance(d) {
   const design = num(d.designContract);
   const constr = d.constructionContract !== undefined && d.constructionContract !== "" ? num(d.constructionContract) : Math.max(0, num(d.contract) - design);
-  return { design_contract: design, construction_contract: constr, design_cost: num(d.designCost), direct_cost: num(d.estCost) };
+  const out = { design_contract: design, construction_contract: constr, design_cost: num(d.designCost), direct_cost: num(d.estCost) };
+  if (d.contractType === "cost_plus" || (d.contractType && d.contractType !== "lump_sum") || num(d.feePct)) { out.contract_type = d.contractType || "lump_sum"; out.pm_fee_pct = num(d.feePct); }
+  else if (d.contractType === "lump_sum") { out.contract_type = "lump_sum"; out.pm_fee_pct = 0; }
+  return out;
 }
 const fromCost = r => ({ id: r.id, projectId: r.project_id, date: r.date, stage: r.stage, category: r.category, amount: num(r.amount), description: r.description || "", paidFrom: r.paid_from, reimbursed: r.reimbursed, createdBy: r.created_by });
 const fromCol = r => ({ id: r.id, projectId: r.project_id, date: r.date, amount: num(r.amount), stage: r.stage, type: r.type, reference: r.reference || "", mode: r.mode, notes: r.notes || "" });
@@ -45,6 +49,7 @@ async function loadAll() {
   let fins = [];
   S.costs = []; S.collections = []; S.petty = []; S.reports = []; S.summary = []; S.billings = [];
   if (IS("owner")) {
+    S.ledger = await sb.rpc("cost_plus_ledger").then(r => r.data || [], () => []);
     const [f, c, k, p, r, pr, m, bl, pp, ms] = await Promise.all([
       q(sb.from("project_finance").select("*")), q(sb.from("costs").select("*").order("date", { ascending: false })),
       q(sb.from("collections").select("*")), q(sb.from("petty_cash").select("*").order("date", { ascending: false })),
@@ -59,6 +64,7 @@ async function loadAll() {
       q(sb.from("reports").select("*").order("week_start", { ascending: false })), q(sb.from("project_members").select("*")), q(sb.rpc("people_names"))]);
     S.costs = c.map(fromCost); S.petty = p.map(fromPetty); S.reports = r; S.members = m; S.names = Object.fromEntries(n.map(x => [x.id, x.full_name]));
   } else if (IS("client")) {
+    S.ledger = await sb.rpc("cost_plus_ledger").then(r => r.data || [], () => []);
     const [sum, k, r, n, bl, cc, ms, cp] = await Promise.all([q(sb.rpc("client_summary")), q(sb.from("collections").select("*").order("date", { ascending: false })),
       q(sb.from("reports").select("*").order("week_start", { ascending: false })), q(sb.rpc("people_names")),
       q(sb.from("progress_billings").select("*").order("billing_no")), q(sb.from("costs").select("*").order("date", { ascending: false })),
@@ -101,7 +107,7 @@ async function write(path, data, del) {
       if (del) await q(sb.from("petty_cash").delete().eq("id", id));
       else await q(sb.from("petty_cash").upsert({ id, employee_id: data.employeeId || ME.id, project_id: nz(data.projectId), date: data.date, amount: num(data.amount), note: data.note || "" }));
     }
-    await loadAll(); render();
+    await loadAll(); buildNav(); render();
     return true;
   } catch (e) { toast(friendly(e)); return false; }
 }
@@ -386,14 +392,19 @@ function vHome() {
           ${(() => { const pays0 = S.collections.filter(c => c.projectId === p.id);
             const parts = [["Design contract", num(sm.design_contract), pays0.filter(c => c.stage === "Design").reduce((a, c) => a + c.amount, 0)],
                            ["Construction contract", num(sm.construction_contract), pays0.filter(c => c.stage !== "Design").reduce((a, c) => a + c.amount, 0)]];
-            return parts.map(([label, ct, pd]) => `<div class="ctr"><div class="ctr-h"><b>${label}</b>${ct ? `<span class="small muted">${Math.round(pd / ct * 100)}% paid</span>` : ""}</div>
+            const LG = typeof ledgerFor === "function" ? ledgerFor(p.id) : null;
+            if (LG) parts[1] = null;
+            const cpCard = (LG ? [`<div class="ctr"><div class="ctr-h"><b>Construction · cost plus</b><span class="small muted">Direct cost + ${LG.feePct}% PM fee</span></div>
+              <div class="ctr-n"><div><span>Costs to date</span><b>${peso(LG.total)}</b></div><div><span>PM fee</span><b>${peso(LG.fee)}</b></div><div><span>${LG.bal >= 0 ? "Cost balance" : "Advance on hand"}</span><b>${peso(Math.abs(LG.bal))}</b></div></div>
+              ${LG.budget ? `<div class="dbar"><i style="width:${Math.min(100, LG.total / LG.budget * 100)}%"></i></div><span class="small muted">${Math.round(LG.total / LG.budget * 100)}% of the ${peso(LG.budget)} estimated budget used · </span>` : ""}<a href="#ledger" class="small">See every cost</a></div>`] : []).join("");
+            return parts.filter(Boolean).map(([label, ct, pd]) => `<div class="ctr"><div class="ctr-h"><b>${label}</b>${ct ? `<span class="small muted">${Math.round(pd / ct * 100)}% paid</span>` : ""}</div>
               ${ct || pd ? `<div class="ctr-n"><div><span>Contract</span><b>${peso(ct)}</b></div><div><span>Paid</span><b>${peso(pd)}</b></div><div><span>Balance</span><b>${peso(ct - pd)}</b></div></div>
               <div class="dbar"><i style="width:${ct ? Math.min(100, pd / ct * 100) : 0}%"></i></div>` : `<span class="small muted">${label === "Construction contract" ? (() => { const bp = (S.clientProposals || []).find(x => x.project_id === p.id && x.kind === "Construction"), v = bp && bp.content && bp.content.finance ? bp.content.finance.construction : 0;
-                return v ? `Ball park estimate ${peso(v)}. The final price is agreed after the design.` : "To follow once the construction contract is signed."; })() : "Not part of this project."}</span>`}</div>`).join("") +
-              (num(sm.design_contract) && num(sm.construction_contract) ? `<p class="small muted" style="margin:0">Total contract ${peso(contract)} · paid ${peso(paid)} · balance ${peso(contract - paid)}</p>` : ""); })()}
+                return v ? `Ball park estimate ${peso(v)}. The final price is agreed after the design.` : "To follow once the construction contract is signed."; })() : "Not part of this project."}</span>`}</div>`).join("") + cpCard +
+              (!LG && num(sm.design_contract) && num(sm.construction_contract) ? `<p class="small muted" style="margin:0">Total contract ${peso(contract)} · paid ${peso(paid)} · balance ${peso(contract - paid)}</p>` : ""); })()}
           <h3 class="sec" style="border:none;padding:0">Payment history</h3>
           ${pays.length ? `<table><thead><tr><th>Date</th><th>For</th><th>Type</th><th>Reference</th><th class="num">Amount</th></tr></thead><tbody>${pays.map(c => `<tr><td class="small">${fmtD(c.date)}</td><td class="small">${esc(c.stage)}</td><td class="small">${esc(c.type)}</td><td class="small">${esc(c.reference)}</td><td class="num">${peso(c.amount)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">No payments recorded yet.</div>`}
-          ${(() => { const rb = S.costs.filter(c => c.projectId === p.id && c.paidFrom === "client"); if (!rb.length) return ""; const pend = rb.filter(c => !c.reimbursed).reduce((a, c) => a + c.amount, 0);
+          ${(() => { const rb = S.costs.filter(c => c.projectId === p.id && c.paidFrom === "client"); if (!rb.length || (typeof ledgerFor === "function" && ledgerFor(p.id))) return ""; const pend = rb.filter(c => !c.reimbursed).reduce((a, c) => a + c.amount, 0);
             return `<h3 class="sec" style="border:none;padding:0">Expenses you paid that LDM reimburses</h3>${pend ? `<div class="answer"><b style="font-size:15px">${peso(pend)}</b> to be reimbursed to you</div>` : ""}
             <table><thead><tr><th>Date</th><th>Item</th><th>Status</th><th class="num">Amount</th></tr></thead><tbody>${rb.map(c => `<tr><td class="small">${fmtD(c.date)}</td><td class="small">${esc(c.category)}${c.description ? " · " + esc(c.description) : ""}</td><td>${c.reimbursed ? `<span class="chip Ongoing">Reimbursed</span>` : `<span class="chip Proposal">To be reimbursed</span>`}</td><td class="num">${peso(c.amount)}</td></tr>`).join("")}</tbody></table>`; })()}
           ${clientDueCard(p)}
@@ -474,16 +485,17 @@ document.addEventListener("change", e => {
 
 /* ---------- navigation by role ---------- */
 const NAV = {
-  owner: [["overview", "Dashboard"], ["proposals", "Proposals"], ["progress", "Project Progress"], ["reports", "Weekly Reports"], ["clients", "Clients"], ["phases", "Projects & Phases"], ["capacity", "Capacity by Quarter"], ["costs", "Monthly Costs"], ["collections", "Collections"], ["billing", "Billing & Payments"], ["profit", "Profit"], ["petty", "Petty Cash"], ["team", "Team & Access"]],
+  owner: [["overview", "Dashboard"], ["proposals", "Proposals"], ["progress", "Project Progress"], ["reports", "Weekly Reports"], ["clients", "Clients"], ["phases", "Projects & Phases"], ["capacity", "Capacity by Quarter"], ["costs", "Monthly Costs"], ["collections", "Collections"], ["billing", "Billing & Payments"], ["ledger", "Cost Plus Ledger"], ["profit", "Profit"], ["petty", "Petty Cash"], ["team", "Team & Access"]],
   employee: [["progress", "Progress"], ["running", "Running Cost"], ["reports", "Weekly Reports"]],
-  client: [["home", "My Project"], ["billing", "Billing & Payments"], ["reports", "Progress Reports"]]
+  client: [["home", "My Project"], ["ledger", "Project Costs"], ["billing", "Billing & Payments"], ["reports", "Progress Reports"]]
 };
 const VIEWS = { overview: vOverview, progress: vProgress, clients: vClients, phases: vPhases, capacity: vCapacity, costs: vCosts, collections: vCollections, profit: vProfit,
-  running: vRunning, petty: vPetty, reports: vReports, report: vReport, team: vTeam, home: vHome, billing: vRequests, bill: vBill, proposals: vProposals, proposal: vProposal, requests: vRequests, payreq: vPayReq };
-function allowed() { return (NAV[ROLE] || []).map(x => x[0]).concat(["report"], IS("employee") ? [] : ["bill", "proposal", "payreq"]); }
+  running: vRunning, petty: vPetty, reports: vReports, report: vReport, team: vTeam, home: vHome, billing: vRequests, bill: vBill, proposals: vProposals, proposal: vProposal, requests: vRequests, payreq: vPayReq, ledger: vLedger };
+function navList() { return (NAV[ROLE] || []).filter(([k]) => k !== "ledger" || (S.ledger || []).length); }
+function allowed() { return navList().map(x => x[0]).concat(["report"], IS("employee") ? [] : ["bill", "proposal", "payreq"]); }
 function current() { if (location.hash === "#requests") return "billing"; const h = location.hash.slice(1); return allowed().includes(h) && VIEWS[h] ? h : (NAV[ROLE] || [["overview"]])[0][0]; }
 function buildNav() {
-  document.getElementById("nav").innerHTML = (NAV[ROLE] || []).map(([k, t]) => `<a href="#${k}" data-v="${k}">${t}${k === "reports" && IS("owner") ? ` <span class="n" id="n-rep"></span>` : ""}${k === "billing" ? ` <span class="n" id="n-bill"></span>` : ""}${k === "proposals" ? ` <span class="n" id="n-prop"></span>` : ""}</a>`).join("");
+  document.getElementById("nav").innerHTML = navList().map(([k, t]) => `<a href="#${k}" data-v="${k}">${t}${k === "reports" && IS("owner") ? ` <span class="n" id="n-rep"></span>` : ""}${k === "billing" ? ` <span class="n" id="n-bill"></span>` : ""}${k === "proposals" ? ` <span class="n" id="n-prop"></span>` : ""}</a>`).join("");
   document.getElementById("sync").innerHTML = `<b>${esc(ME.full_name || ME.email)}</b><br><span>${{ owner: "Owner", employee: "Employee", client: "Client" }[ROLE]}</span> · <a href="#" data-a="signout">Sign out</a>`;
   document.body.dataset.role = ROLE;
 }

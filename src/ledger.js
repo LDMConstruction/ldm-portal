@@ -1,0 +1,65 @@
+/* LDM Portal: cost plus ledger.
+   For cost plus projects the client pays every construction cost plus a project management fee.
+   Clients see every construction cost here (read only, from cost_plus_ledger()); the owner sees the same statement. */
+
+function ledgerFor(pid) {
+  const L = (S.ledger || []).find(x => x.project_id === pid); if (!L) return null;
+  const p = S.projects.find(x => x.id === pid) || { id: pid, name: projName(pid) };
+  const costs = (L.costs || []).map(c => ({ ...c, amount: +c.amount || 0 }));
+  const k = (+L.fee_pct || 0) / 100, total = costs.reduce((a, c) => a + c.amount, 0);
+  const byClient = costs.filter(c => c.by_client).reduce((a, c) => a + c.amount, 0), ldm = total - byClient;
+  const pays = S.collections.filter(c => c.projectId === pid && c.stage !== "Design"), paid = pays.reduce((a, c) => a + c.amount, 0);
+  return { p, costs, k, feePct: +L.fee_pct || 0, budget: +L.budget || 0, total, byClient, ldm, fee: Math.round(total * k * 100) / 100, pays, paid, bal: ldm - paid };
+}
+
+function vLedger() {
+  const list = S.ledger || [];
+  if (!list.length) return `<div class="head"><h1>${IS("owner") ? "Cost plus ledger" : "Project costs"}</h1></div><div class="empty">No cost plus projects yet.${IS("owner") ? " Set a project's construction contract type to Cost plus in Projects & Phases." : ""}</div>`;
+  if (!list.some(x => x.project_id === S.ledgerPid)) S.ledgerPid = list[0].project_id;
+  const L = ledgerFor(S.ledgerPid), owner = IS("owner");
+  const cats = [...new Set(L.costs.map(c => c.category))].sort(), cat = cats.includes(S.ledgerCat) ? S.ledgerCat : "";
+  const shown = L.costs.filter(c => !cat || c.category === cat);
+  const byCat = cats.map(c => { const r = L.costs.filter(x => x.category === c); return { c, n: r.length, amt: r.reduce((a, x) => a + x.amount, 0) }; }).sort((a, b) => b.amt - a.amt);
+  const months = [...new Set(shown.map(c => c.date.slice(0, 7)))].sort().reverse();
+  const mName = m => new Date(+m.slice(0, 4), +m.slice(5, 7) - 1, 1).toLocaleDateString("en-PH", { month: "long", year: "numeric" });
+  const tile = (label, v, sub, cls) => `<div class="tile ${cls || ""}"><span class="k">${label}</span><span class="v">${peso(v)}</span>${sub ? `<span class="h">${sub}</span>` : ""}</div>`;
+  const you = owner ? "Client" : "You";
+  return `
+  <div class="head no-print"><div><h1>${owner ? "Cost plus ledger" : "Project costs"}</h1><p class="small muted" style="margin:4px 0 0">Every construction cost on this project, plus the ${L.feePct}% project management fee.</p></div>
+    <div class="row">${list.length > 1 ? `<select id="lg-pid" aria-label="Project">${list.map(x => `<option value="${x.project_id}" ${x.project_id === S.ledgerPid ? "selected" : ""}>${esc(projName(x.project_id))}</option>`).join("")}</select>` : ""}
+    <button class="btn primary" data-a="print">Download statement</button></div></div>
+  <div class="lg-print"><img src="logo.png" alt="LDM Construction"><div><b>STATEMENT OF PROJECT COSTS</b><span>${esc(L.p.name)}${L.p.client ? " · " + esc(L.p.client) : ""}</span><span>As of ${fmtD(ymd(new Date()))}</span></div></div>
+  <div class="grid-tiles lg-tiles">
+    ${tile("Direct cost to date", L.total, `${L.costs.length} item${L.costs.length === 1 ? "" : "s"}`)}
+    ${tile(`PM fee (${L.feePct}%)`, L.fee, "Billed at project close out")}
+    ${tile("Total project cost to date", L.total + L.fee, "Direct cost + PM fee", "hi")}
+    ${tile(`Paid directly by ${you.toLowerCase()}`, L.byClient, "Costs settled with suppliers")}
+    ${tile("Payments to LDM", L.paid, `${L.pays.length} payment${L.pays.length === 1 ? "" : "s"}`)}
+  </div>
+  <div class="two lg-grid">
+    <div class="card"><h2>Statement</h2><table class="bsum lg-sum"><tbody>
+      <tr><td>Direct costs paid by LDM</td><td class="num">${peso(L.ldm)}</td></tr>
+      <tr><td>Less payments received</td><td class="num">(${peso(L.paid)})</td></tr>
+      <tr class="due"><td>${L.bal >= 0 ? "Direct cost balance due" : "Advance on hand (unused funds)"}</td><td class="num">${peso(Math.abs(L.bal))}</td></tr>
+      <tr><td>PM fee to date (${L.feePct}% of ${peso(L.total)}), due at close out</td><td class="num">${peso(L.fee)}</td></tr>
+      <tr class="due"><td>${L.bal + L.fee >= 0 ? "Total if settled today" : "Advance remaining after the PM fee"}</td><td class="num">${peso(Math.abs(L.bal + L.fee))}</td></tr></tbody></table>
+      ${L.budget ? (() => { const pct = Math.round(L.total / L.budget * 100); return `<div class="lg-budget"><div class="row" style="justify-content:space-between"><span class="small"><b>Estimated budget</b> ${peso(L.budget)}</span><span class="small ${pct > 100 ? "neg" : "muted"}">${pct}% used · ${L.total > L.budget ? peso(L.total - L.budget) + " over" : peso(L.budget - L.total) + " left"}</span></div><div class="dbar"><i style="width:${Math.min(100, pct)}%;${pct > 100 ? "background:var(--bad)" : ""}"></i></div></div>`; })() : ""}
+    </div>
+    <div class="card"><h2>By category</h2>${byCat.length ? `<table><tbody>${byCat.map(r => `<tr><td><a href="#" data-a="lg-cat" data-c="${esc(r.c)}">${esc(r.c)}</a> <span class="small muted">${r.n}</span></td><td style="width:40%"><div class="dbar" style="margin:0"><i style="width:${L.total ? r.amt / L.total * 100 : 0}%"></i></div></td><td class="num">${peso(r.amt)}</td><td class="num small muted">${L.total ? Math.round(r.amt / L.total * 100) : 0}%</td></tr>`).join("")}</tbody></table>` : `<div class="empty">No costs logged yet.</div>`}</div>
+  </div>
+  <div class="card"><div class="row" style="justify-content:space-between"><h2>All costs${cat ? ` · ${esc(cat)}` : ""}</h2><div class="row no-print">${cat ? `<button class="btn sm" data-a="lg-cat" data-c="">Show all categories</button>` : ""}</div></div>
+    ${months.length ? months.map(m => { const rows = shown.filter(c => c.date.slice(0, 7) === m), sub = rows.reduce((a, c) => a + c.amount, 0);
+      return `<div class="lg-month"><div class="lg-mh"><b>${mName(m)}</b><span>${rows.length} item${rows.length === 1 ? "" : "s"} · <b>${peso(sub)}</b></span></div>
+      <table class="lg-t"><thead><tr><th>Date</th><th>Category</th><th>Description</th><th>Paid by</th><th class="num">Amount</th></tr></thead><tbody>
+      ${rows.map(c => `<tr><td class="small">${fmtD(c.date)}</td><td class="small">${esc(c.category)}</td><td>${esc(c.description || "—")}</td><td class="small">${c.by_client ? `<span class="chip Proposal">${you}</span>` : "LDM"}</td><td class="num">${peso(c.amount)}</td></tr>`).join("")}</tbody></table></div>`; }).join("")
+    : `<div class="empty">No costs ${cat ? "in this category" : "logged yet"}.</div>`}
+    ${shown.length ? `<p class="small" style="text-align:right;margin:10px 0 0">${cat ? esc(cat) + " total" : "Total direct cost"} <b>${peso(shown.reduce((a, c) => a + c.amount, 0))}</b></p>` : ""}
+  </div>
+  ${owner ? `<p class="small muted no-print">The client sees this same page under Project Costs. Log costs in Monthly Costs as usual (stage Construction); costs the client paid directly use "Paid from: client". Bill the PM fee at close out with a one off payment request in Billing & Payments.</p>` : ""}`;
+}
+
+document.addEventListener("click", e => {
+  const el = e.target.closest && e.target.closest("[data-a=lg-cat]"); if (!el) return;
+  e.preventDefault(); S.ledgerCat = el.dataset.c; render();
+});
+document.addEventListener("change", e => { if (e.target.id === "lg-pid") { S.ledgerPid = e.target.value; S.ledgerCat = ""; render(); } });
