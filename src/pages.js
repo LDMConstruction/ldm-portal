@@ -37,11 +37,13 @@ async function paginate(doc) {
   if (document.fonts && document.fonts.ready) await document.fonts.ready;
   if (!doc.isConnected) return;
   if (!doc.getClientRects().length) { delete doc.dataset.paging; return; } // not visible yet: try again when shown
+  const srcHTML = doc.outerHTML, tries = +(doc.dataset.tries || 0);
   const isP = doc.classList.contains("pdoc");
   const srcBody = isP ? doc.querySelector(".pd-body") : doc;
   const blocks = [...srcBody.children].filter(n => !n.matches(".pd-head, .pd-foot, .rd-addr"));
   const book = document.createElement("div"); book.className = "pages";
   const wrap = document.createElement("div"); wrap.className = "pgwrap"; wrap.appendChild(book);
+  wrap._src = srcHTML; wrap._tries = tries;
   doc.after(wrap);
   const bodyClass = [...doc.classList].join(" ");
   const pages = []; let cur;
@@ -126,8 +128,10 @@ async function savePdf() {
   try {
     for (const src of PDF_LIBS) await loadScript(src);
     books.forEach(b => { b.style.transform = ""; b.parentElement.style.height = ""; b.parentElement.style.width = ""; });
+    await new Promise(r => requestAnimationFrame(() => setTimeout(r, 80)));
+    pgVerify(); await new Promise(r => setTimeout(r, 400));
     const pdf = new window.jspdf.jsPDF({ unit: "mm", format: "a4", compress: true });
-    const pages = books.flatMap(b => [...b.children]);
+    const pages = [...document.querySelectorAll(".pages > .page")];
     for (let i = 0; i < pages.length; i++) {
       cover.textContent = `Preparing your PDF… page ${i + 1} of ${pages.length}`;
       const canvas = await html2canvas(pages[i], { scale: 2, useCORS: true, backgroundColor: "#ffffff", logging: false, windowWidth: 1200 });
@@ -147,3 +151,18 @@ document.addEventListener("click", e => { const el = e.target.closest && e.targe
 addEventListener("resize", () => requestAnimationFrame(fitPages));
 addEventListener("beforeprint", () => document.querySelectorAll(".pgwrap").forEach(w => { w.style.height = ""; w.style.width = ""; if (w.firstElementChild) w.firstElementChild.style.transform = ""; }));
 addEventListener("afterprint", () => requestAnimationFrame(fitPages));
+
+/* Safety net: if anything ends up cut off at the bottom of a page (a late loading image or font on a slow phone),
+   lay the document out again from its original content. */
+function pgVerify() {
+  document.querySelectorAll(".pgwrap").forEach(wrap => {
+    if (!wrap._src || wrap._tries >= 3) return;
+    const cut = [...wrap.querySelectorAll(".pg-body")].some(b => b.scrollHeight > b.clientHeight + 2);
+    if (!cut) return;
+    const t = document.createElement("template"); t.innerHTML = wrap._src.trim();
+    const doc = t.content.firstElementChild; delete doc.dataset.paging; doc.dataset.tries = wrap._tries + 1;
+    wrap.replaceWith(doc); paginate(doc);
+  });
+}
+addEventListener("load", () => setTimeout(pgVerify, 50));
+setInterval(() => { if (document.visibilityState === "visible" && document.querySelector(".pgwrap")) pgVerify(); }, 1500);

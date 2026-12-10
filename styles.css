@@ -541,7 +541,7 @@ div.due.review { border-left-color: var(--warn); }
 /* ---------- A4 pages (src/pages.js) ---------- */
 .pages { width: 210mm; flex-shrink: 0; display: flex; flex-direction: column; gap: 18px; }
 .page { width: 210mm; height: 297mm; background: #fff; color: #000; display: flex; flex-direction: column; box-shadow: 0 1px 8px rgba(0, 0, 0, .2); overflow: hidden; position: relative; }
-.pg-head { display: block; width: 100%; height: auto; flex-shrink: 0; }
+.pg-head { display: block; width: 100%; height: auto; aspect-ratio: 1241 / 199; object-fit: cover; flex-shrink: 0; }
 .pg-body { flex: 1 1 auto; min-height: 0; overflow: hidden; }
 .pg-body.pdoc, .pg-body.report-doc { width: auto !important; max-width: none; border: 0; border-radius: 0; box-shadow: none; zoom: 1; }
 .pg-body.pdoc { overflow: hidden; }
