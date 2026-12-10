@@ -575,3 +575,20 @@ async function enter(user) {
   if (session && (AUTH_TYPE === "recovery" || AUTH_TYPE === "invite")) { showAuth("newpass"); return; }
   if (session) await enter(session.user); else showAuth(location.hash === "#signup" ? "signup" : "login");
 })();
+
+/* Documents are laid out at a fixed page width; on narrow screens shrink them to fit, like viewing a PDF. */
+function fitDocs() {
+  document.querySelectorAll(".pdoc, .report-doc, .pd-attach").forEach(d => {
+    d.style.zoom = "";
+    const host = d.parentElement; if (!host) return;
+    const cs = getComputedStyle(host), avail = host.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), w = d.offsetWidth;
+    if (avail > 0 && w > avail + 1) d.style.zoom = String(Math.max(0.3, avail / w));
+  });
+}
+let fitQueued = false;
+function queueFit() { if (fitQueued) return; fitQueued = true; requestAnimationFrame(() => { fitQueued = false; fitDocs(); }); }
+new MutationObserver(muts => { if (muts.some(m => [...m.addedNodes].some(n => n.nodeType === 1 && (n.matches(".pdoc, .report-doc") || n.querySelector(".pdoc, .report-doc"))))) queueFit(); })
+  .observe(document.body, { childList: true, subtree: true });
+addEventListener("resize", queueFit);
+addEventListener("beforeprint", () => document.querySelectorAll(".pdoc, .report-doc, .pd-attach").forEach(d => d.style.zoom = ""));
+addEventListener("afterprint", queueFit);
