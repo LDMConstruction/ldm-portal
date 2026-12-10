@@ -49,7 +49,7 @@ async function loadAll() {
   let fins = [];
   S.costs = []; S.collections = []; S.petty = []; S.reports = []; S.summary = []; S.billings = [];
   if (IS("owner")) {
-    S.ledger = await sb.rpc("cost_plus_ledger").then(r => r.data || [], () => []);
+    S.ledger = await sb.rpc("cost_plus_ledger").then(r => { S.ledgerErr = r.error ? r.error.message || String(r.error) : ""; return r.data || []; }, e => { S.ledgerErr = String(e && e.message || e); return []; });
     const [f, c, k, p, r, pr, m, bl, pp, ms] = await Promise.all([
       q(sb.from("project_finance").select("*")), q(sb.from("costs").select("*").order("date", { ascending: false })),
       q(sb.from("collections").select("*")), q(sb.from("petty_cash").select("*").order("date", { ascending: false })),
@@ -64,7 +64,7 @@ async function loadAll() {
       q(sb.from("reports").select("*").order("week_start", { ascending: false })), q(sb.from("project_members").select("*")), q(sb.rpc("people_names"))]);
     S.costs = c.map(fromCost); S.petty = p.map(fromPetty); S.reports = r; S.members = m; S.names = Object.fromEntries(n.map(x => [x.id, x.full_name]));
   } else if (IS("client")) {
-    S.ledger = await sb.rpc("cost_plus_ledger").then(r => r.data || [], () => []);
+    S.ledger = await sb.rpc("cost_plus_ledger").then(r => { S.ledgerErr = r.error ? r.error.message || String(r.error) : ""; return r.data || []; }, e => { S.ledgerErr = String(e && e.message || e); return []; });
     const [sum, k, r, n, bl, cc, ms, cp] = await Promise.all([q(sb.rpc("client_summary")), q(sb.from("collections").select("*").order("date", { ascending: false })),
       q(sb.from("reports").select("*").order("week_start", { ascending: false })), q(sb.rpc("people_names")),
       q(sb.from("progress_billings").select("*").order("billing_no")), q(sb.from("costs").select("*").order("date", { ascending: false })),
@@ -491,7 +491,7 @@ const NAV = {
 };
 const VIEWS = { overview: vOverview, progress: vProgress, clients: vClients, phases: vPhases, capacity: vCapacity, costs: vCosts, collections: vCollections, profit: vProfit,
   running: vRunning, petty: vPetty, reports: vReports, report: vReport, team: vTeam, home: vHome, billing: vRequests, bill: vBill, proposals: vProposals, proposal: vProposal, requests: vRequests, payreq: vPayReq, ledger: vLedger };
-function navList() { return (NAV[ROLE] || []).filter(([k]) => k !== "ledger" || (S.ledger || []).length); }
+function navList() { return (NAV[ROLE] || []).filter(([k]) => k !== "ledger" || (S.ledger || []).length || (IS("owner") && (S.ledgerErr || S.projects.some(p => p.contractType === "cost_plus")))); }
 function allowed() { return navList().map(x => x[0]).concat(["report"], IS("employee") ? [] : ["bill", "proposal", "payreq"]); }
 function current() { if (location.hash === "#requests") return "billing"; const h = location.hash.slice(1); return allowed().includes(h) && VIEWS[h] ? h : (NAV[ROLE] || [["overview"]])[0][0]; }
 function buildNav() {
@@ -561,7 +561,7 @@ async function enter(user) {
   document.getElementById("auth").hidden = true; document.querySelector(".app").hidden = false;
   buildNav(); render();
   try { await loadAll(); } catch (e) { banner("Couldn't load your data: " + friendly(e)); S.loaded = true; }
-  render();
+  buildNav(); render();
 }
 
 (async function boot() {

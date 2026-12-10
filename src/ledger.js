@@ -15,6 +15,7 @@ function ledgerFor(pid) {
 
 function vLedger() {
   const list = S.ledger || [];
+  if (S.ledgerErr && IS("owner")) return `<div class="head"><h1>Cost plus ledger</h1></div><div class="card"><p style="margin-top:0"><b>The cost list couldn't be loaded from the database.</b></p><p class="small">Supabase says: <code>${esc(S.ledgerErr)}</code></p><p class="small">This usually means <b>update-009.sql</b> and <b>update-010.sql</b> haven't been run yet in the Supabase SQL Editor. Run both (009 first), then reload this page. Clients can't see Project Costs until this works.</p></div>`;
   if (!list.length) return `<div class="head"><h1>${IS("owner") ? "Cost plus ledger" : "Project costs"}</h1></div><div class="empty">No cost plus projects yet.${IS("owner") ? " Set a project's construction contract type to Cost plus in Projects & Phases." : ""}</div>`;
   if (!list.some(x => x.project_id === S.ledgerPid)) S.ledgerPid = list[0].project_id;
   const L = ledgerFor(S.ledgerPid), owner = IS("owner");
