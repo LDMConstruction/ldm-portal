@@ -1,0 +1,97 @@
+/* LDM Portal: A4 pages for every document.
+   Any rendered .pdoc (proposals, agreements) or .report-doc (billing, payment requests, weekly reports) is laid out
+   onto A4 sheets: LDM letterhead at the top and the contact footer with page numbers at the bottom of every page.
+   Long tables, lists and sections are split between pages (table headers repeat); headings stay with what follows.
+   The same pages are what prints or saves as PDF. */
+
+const PG_FOOT = `<div><b>Contact us :</b><span>☎ 0945 681 0515</span><span>ⓕ https://www.facebook.com/ldm.designbuild</span><span>✉ ldmengineeringdesign@gmail.com</span></div>
+  <div class="r"><b>LDM Construction OPC</b><span>2F Mandaue Foam Bldg, Shaw Boulevard</span><span>Addition Hills, Mandaluyong City</span></div>`;
+
+const pgWait = img => img.complete ? Promise.resolve() : new Promise(r => { img.addEventListener("load", r, { once: true }); img.addEventListener("error", r, { once: true }); });
+const pgHeading = el => el && el.nodeType === 1 && (/^H[1-6]$/.test(el.tagName) || el.matches(".cpa-h, .cd-h, .pd-bar, .lg-mh"));
+
+function pgSplittable(el) {
+  if (el.nodeType !== 1 || el.matches(".pd-sign, .rd-foot, .rd-info, .pd-meta, .cj, .no-split")) return null;
+  const t = el.tagName;
+  if (t === "TABLE") { const rows = el.tBodies.length ? [...el.tBodies].flatMap(b => [...b.rows]) : [...el.rows].filter(r => r.parentElement.tagName !== "THEAD"); return rows.length > 1 ? rows.concat(el.tFoot ? [el.tFoot] : []) : null; }
+  if (t === "UL" || t === "OL" || t === "DL") return el.children.length > 1 ? [...el.children] : null;
+  if (t === "P" || t === "TR" || t === "IMG" || t === "FIGURE" || t === "H1" || t === "H2" || t === "H3" || t === "H4") return null;
+  const d = getComputedStyle(el);
+  const stacked = d.display === "block" || (d.display === "flex" && d.flexDirection === "column") || el.matches(".rd-photos");
+  return stacked && el.children.length > 1 ? [...el.children] : null;
+}
+function pgShell(src) { // makes an empty copy of a split container for each page it continues on
+  const tpl = { src, count: 0 };
+  tpl.make = () => {
+    const el = src.cloneNode(false); el.removeAttribute("id");
+    if (src.tagName === "TABLE") { if (src.tHead) el.appendChild(src.tHead.cloneNode(true)); const tb = document.createElement("tbody"); el.appendChild(tb); el._inner = tb; }
+    if (src.tagName === "OL") el.start = (src.start || 1) + tpl.count;
+    return el;
+  };
+  return tpl;
+}
+
+async function paginate(doc) {
+  if (doc.dataset.paging) return; doc.dataset.paging = "1";
+  await Promise.all([...doc.querySelectorAll("img")].map(pgWait));
+  if (document.fonts && document.fonts.ready) await document.fonts.ready;
+  if (!doc.isConnected) return;
+  if (!doc.getClientRects().length) { delete doc.dataset.paging; return; } // not visible yet: try again when shown
+  const isP = doc.classList.contains("pdoc");
+  const srcBody = isP ? doc.querySelector(".pd-body") : doc;
+  const blocks = [...srcBody.children].filter(n => !n.matches(".pd-head, .pd-foot, .rd-addr"));
+  const book = document.createElement("div"); book.className = "pages";
+  doc.after(book);
+  const bodyClass = [...doc.classList].join(" ");
+  const pages = []; let cur;
+  const newPage = () => {
+    const page = document.createElement("section"); page.className = "page";
+    page.innerHTML = `<img class="pg-head" src="assets/letterhead.jpg" alt="LDM Construction, Engineers, Architects, Builders"><div class="pg-body ${bodyClass}">${isP ? `<div class="pd-body"></div>` : ""}</div><footer class="pd-foot pg-foot">${PG_FOOT}<span class="pg-no"></span></footer>`;
+    book.appendChild(page);
+    const box = page.querySelector(".pg-body"), root = isP ? box.firstChild : box;
+    cur = { page, box, root, open: [], used: false }; pages.push(cur);
+  };
+  const fits = () => cur.box.scrollHeight <= cur.box.clientHeight + 1;
+  const target = (chain, forFoot) => {
+    let parent = cur.root;
+    for (let i = 0; i < chain.length; i++) {
+      if (!cur.open[i] || cur.open[i].tpl !== chain[i]) { const el = chain[i].make(); parent.appendChild(el); cur.open[i] = { tpl: chain[i], el }; cur.open.length = i + 1; }
+      parent = (i === chain.length - 1 && forFoot) ? cur.open[i].el : (cur.open[i].el._inner || cur.open[i].el);
+    }
+    return parent;
+  };
+  const lastLeaf = el => { let e = el.lastElementChild; while (e && !pgHeading(e) && e.lastElementChild && !/^(TABLE|P|UL|OL)$/.test(e.tagName)) e = e.lastElementChild; return e; };
+  const place = (node, chain) => {
+    const parent = target(chain, node.tagName === "TFOOT");
+    parent.appendChild(node);
+    if (fits()) { cur.used = true; if (node.tagName === "LI" && chain.length) chain[chain.length - 1].count++; return; }
+    node.remove();
+    const kids = pgSplittable(node);
+    if (kids) { const tpl = pgShell(node); kids.forEach(k => place(k, chain.concat(tpl))); return; }
+    if (cur.used) {
+      const prev = cur;
+      // remove copies of split tables/lists opened on this page that ended up empty, so a heading above them is really last
+      for (let i = prev.open.length - 1; i >= 0; i--) { const el = prev.open[i].el, inner = el._inner || el; if (!inner.children.length || (el.tagName === "TABLE" && !el.tBodies[0].rows.length && !el.tFoot)) el.remove(); else break; }
+      const tail = lastLeaf(prev.root);
+      newPage();
+      if (pgHeading(tail) && tail.parentElement === prev.root) { cur.root.appendChild(tail); cur.used = true; } // keep a heading with what follows it
+      place(node, chain); return;
+    }
+    target(chain, node.tagName === "TFOOT").appendChild(node); cur.used = true; // taller than a whole page: keep it here
+  };
+  newPage();
+  blocks.forEach(b => place(b, []));
+  // tidy: drop table/list copies left empty on a page, and empty trailing pages
+  book.querySelectorAll(".pg-body table").forEach(t => { if (![...t.tBodies].some(b => b.rows.length) && !t.tFoot) t.remove(); });
+  book.querySelectorAll(".pg-body ul, .pg-body ol").forEach(l => { if (!l.children.length) l.remove(); });
+  [...book.children].forEach(p => { if (!p.querySelector(".pg-body").textContent.trim() && !p.querySelector(".pg-body img") && book.children.length > 1) p.remove(); });
+  const n = book.children.length;
+  [...book.children].forEach((p, i) => { p.querySelector(".pg-no").textContent = `Page ${i + 1} of ${n}`; });
+  doc.remove();
+  if (typeof queueFit === "function") queueFit();
+}
+
+function paginateAll() { document.querySelectorAll(".pdoc:not(.pg-body), .report-doc:not(.pg-body)").forEach(d => { if (!d.closest(".pages") && d.getClientRects().length) paginate(d); }); }
+let pgQueued = false;
+new MutationObserver(() => { if (pgQueued) return; pgQueued = true; requestAnimationFrame(() => { pgQueued = false; if (document.querySelector(".pdoc:not(.pg-body), .report-doc:not(.pg-body)")) paginateAll(); }); })
+  .observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });

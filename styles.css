@@ -536,9 +536,27 @@ div.due.review { border-left-color: var(--warn); }
 .cpa .cpa-bdt td { font-weight: 800; }
 
 /* documents keep their desktop layout on every screen and are scaled down to fit (see fitDocs in portal.js) */
-@media print { .pdoc, .report-doc { zoom: 1 !important; width: auto !important; } }
-/* PDF style page look on phones: grey backdrop with the page as a sheet */
-@media (max-width: 900px) {
-  .pdoc, .report-doc { border: none; border-radius: 2px; box-shadow: 0 1px 6px rgba(0, 0, 0, .18); }
-  #public .pdoc { box-shadow: 0 1px 6px rgba(0, 0, 0, .18); }
+@media print { .pages { zoom: 1 !important; } }
+
+/* ---------- A4 pages (src/pages.js) ---------- */
+.pages { width: 210mm; flex-shrink: 0; display: flex; flex-direction: column; gap: 18px; }
+.page { width: 210mm; height: 297mm; background: #fff; color: #000; display: flex; flex-direction: column; box-shadow: 0 1px 8px rgba(0, 0, 0, .2); overflow: hidden; position: relative; }
+.pg-head { display: block; width: 100%; height: auto; flex-shrink: 0; }
+.pg-body { flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.pg-body.pdoc, .pg-body.report-doc { width: auto !important; max-width: none; border: 0; border-radius: 0; box-shadow: none; zoom: 1; }
+.pg-body.pdoc { overflow: hidden; }
+.pg-body.pdoc .pd-body { padding: 14px 44px 14px; }
+.pg-body.report-doc { padding: 18px 44px 14px; gap: 16px; }
+.pg-body .rd-head img { display: none; }
+.pg-body .rd-head { justify-content: flex-end; }
+.pg-foot { flex-shrink: 0; position: relative; }
+.pg-no { position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); font-size: 10px; color: #444; }
+@page docpage { size: A4; margin: 0; }
+@media print {
+  .pages { page: docpage; gap: 0; width: 210mm; }
+  .page { box-shadow: none; break-after: page; break-inside: avoid; }
+  .page:last-child { break-after: auto; }
+  .pg-foot, .pg-body .pd-bar, .pg-body th { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  #public .pub, main { padding: 0 !important; gap: 0 !important; }
+  .pd-attach { display: none; }
 }
