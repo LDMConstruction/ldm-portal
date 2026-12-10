@@ -511,3 +511,16 @@ div.due.review { border-left-color: var(--warn); }
 
 .pp-move { display: flex; gap: 4px; }
 .pp-move .btn { padding: 4px 8px; }
+/* cost plus agreement document */
+.cpa .cpa-h { font-size: 13px; font-weight: 800; color: #000; margin: 16px 0 6px; text-transform: uppercase; letter-spacing: .3px; }
+.cpa .cpa-keys { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.cpa .cpa-keys td { border: 1px solid #222; padding: 5px 8px; color: #000; vertical-align: top; }
+.cpa .cpa-keys td:first-child { width: 36%; }
+.cpa .cpa-note { font-weight: 400; font-size: 11px; }
+.cpa .cpa-scope { margin: 0; padding-left: 20px; font-size: 12.5px; color: #000; }
+.cpa .cpa-terms { margin: 0; padding-left: 22px; font-size: 12.5px; color: #000; line-height: 1.5; }
+.cpa .cpa-terms li { margin-bottom: 6px; text-align: justify; }
+.cpa .pd-sign i { display: block; font-size: 11px; font-style: normal; }
+.xa-cl { display: grid; grid-template-columns: 26px 200px 1fr auto; gap: 8px; align-items: start; margin-bottom: 8px; }
+.xa-cl input, .xa-cl textarea { background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; font: inherit; color: var(--ink); font-size: 13px; }
+@media (max-width: 720px) { .xa-cl { grid-template-columns: 26px 1fr; } .xa-cl textarea, .xa-cl .pp-move { grid-column: 2; } }

@@ -59,10 +59,11 @@ const pchip = p => { const s = propStatus(p); return `<span class="chip ${PSTAT[
 function propLink(p) { return location.origin + location.pathname + "?proposal=" + p.token; }
 
 /* ---------- the proposal document (same layout as the Word proposal) ---------- */
-function ballparkOf(p) { if (!p || p.kind === "Construction") return null; if (p.ballpark) return p.ballpark; return p.ballpark_id ? (S.proposals || []).find(x => x.id === p.ballpark_id) || null : null; }
+function ballparkOf(p) { if (!p || p.kind === "Construction" || p.kind === "Cost Plus") return null; if (p.ballpark) return p.ballpark; return p.ballpark_id ? (S.proposals || []).find(x => x.id === p.ballpark_id) || null : null; }
 function parentOf(p) { return p && p.id ? (S.proposals || []).find(x => x.ballpark_id === p.id) || null : null; }
 function proposalDoc(p) {
   if (p.kind === "Construction") return constructionDoc(p, !!parentOf(p));
+  if (p.kind === "Cost Plus") return costPlusDoc(p);
   const bp = ballparkOf(p);
   return designDoc(p) + (bp ? `<div class="pd-attach"><b>Attached:</b> Construction cost proposal ${esc(bp.proposal_no)} (ball park figures). For reference only; the construction price is finalized after the design.</div>${constructionDoc({ ...bp, status: p.status, accepted_name: p.accepted_name, responded_at: p.responded_at }, true)}` : "");
 }
@@ -109,13 +110,13 @@ function vProposals() {
   const won = all.filter(p => ["accepted", "onboarded"].includes(p.status));
   const thisMonth = all.filter(p => (p.proposal_date || "").startsWith(ym(new Date())));
   const row = p => { const e = propExpiry(p), st = propStatus(p);
-    return `<tr class="click" data-a="open-prop" data-id="${p.id}"><td><b>${esc(p.client_name || "—")}</b><div class="small muted">${esc(p.proposal_no)} · ${esc(p.kind === "Construction" ? "Construction ball park" : "Design")} · ${esc(p.title)}${ballparkOf(p) ? ` · with ball park ${esc(ballparkOf(p).proposal_no)}` : ""}</div></td>
+    return `<tr class="click" data-a="open-prop" data-id="${p.id}"><td><b>${esc(p.client_name || "—")}</b><div class="small muted">${esc(p.proposal_no)} · ${esc(p.kind === "Construction" ? "Construction ball park" : p.kind === "Cost Plus" ? "Cost plus agreement" : "Design")} · ${esc(p.title)}${ballparkOf(p) ? ` · with ball park ${esc(ballparkOf(p).proposal_no)}` : ""}</div></td>
       <td class="small">${esc(p.location)}</td><td class="small">${fmtD(p.proposal_date)}${st === "sent" && e ? `<div class="muted">valid until ${fmtD(ymd(e))}</div>` : ""}</td><td>${pchip(p)}</td><td class="num">${peso(p.total)}</td>
       <td>${p.status === "accepted" ? `<button class="btn sm primary" data-a="onboard-prop" data-id="${p.id}">Onboard</button>` : p.project_id ? `<a href="#" class="small" data-a="goto-project" data-id="${p.project_id}">Open project</a>` : ""}</td></tr>`; };
   const group = (title, list, empty) => `<div class="card scroll"><h2>${title} (${list.length})</h2>${list.length ? `<table><thead><tr><th>Client and project</th><th>Location</th><th>Date</th><th>Status</th><th class="num">Amount</th><th></th></tr></thead><tbody>${list.map(row).join("")}</tbody></table>` : `<div class="empty">${empty}</div>`}</div>`;
   return `
   <div class="head"><div><h1>Proposals</h1><p class="sub">Prepare design cost proposals, send the client a link to accept, then onboard them into a project.</p></div>
-  <div class="row"><button class="btn primary" data-a="new-prop">New design proposal</button><button class="btn primary" data-a="new-cprop">New construction proposal</button></div></div>
+  <div class="row"><button class="btn primary" data-a="new-prop">New design proposal</button><button class="btn primary" data-a="new-cprop">New construction proposal</button><button class="btn primary" data-a="new-xprop">New cost plus agreement</button></div></div>
   <div class="grid-tiles">
     <div class="tile"><span class="k">Waiting for client</span><span class="v">${by("sent").length}</span><span class="h">${peso(sum(by("sent")))} in open proposals</span></div>
     <div class="tile hi"><span class="k">Accepted, to onboard</span><span class="v">${by("accepted").length}</span><span class="h">${peso(sum(by("accepted")))}</span></div>
@@ -321,7 +322,7 @@ async function saveProposal(status) {
 function onboardForm(p) {
   const last = (p.client_name || "").replace(/^(mr|mrs|ms|engr|arch|dr|spouses)\.?\s+/i, "").trim().split(/\s+/).pop() || "";
   openModal(`<h2>Onboard ${esc(p.client_name)}</h2>
-  <p class="small muted" style="margin:0">This creates the project in Onboarded status, Design phase, ${p.kind === "Construction" && p.content && p.content.finance ? `with a design and services contract of ${peso(p.content.finance.design)} and its ${(p.content.milestones || []).filter(m => m.stage !== "Construction").length} design and services payments. The construction ball park estimate of ${peso(p.content.finance.construction)} is saved in the project notes only; no construction payments are created. Set the construction contract after the design` : `with a design contract of ${peso(p.total)} and the ${p.content && p.content.payments ? p.content.payments.length : 0} payment milestones from the proposal${ballparkOf(p) ? `. The attached construction ball park estimate of ${peso(((ballparkOf(p).content || {}).finance || {}).construction || 0)} is saved in the project notes only; no construction payments are created` : ""}`}. ${p.client_email ? `When the client creates an account with ${esc(p.client_email)}, they see their project automatically.` : "No client email on the proposal, so link their account in Team & Access after they sign up."}</p>
+  <p class="small muted" style="margin:0">${p.kind === "Cost Plus" ? (() => { const c = p.content || {}; return `This creates the project in Onboarded status, Mobilization phase, as a <b>cost plus</b> project: ${+c.fee_pct || 0}% PM fee billed ${c.fee_billing === "monthly" ? "monthly" : "at close out"}, estimated direct cost ${peso(+c.budget || 0)}${+c.deposit ? `, and the initial project fund of ${peso(+c.deposit)} as its first payment request` : ""}. The client sees every construction cost under Project Costs.`; })() : `This creates the project in Onboarded status, Design phase, ${p.kind === "Construction" && p.content && p.content.finance ? `with a design and services contract of ${peso(p.content.finance.design)} and its ${(p.content.milestones || []).filter(m => m.stage !== "Construction").length} design and services payments. The construction ball park estimate of ${peso(p.content.finance.construction)} is saved in the project notes only; no construction payments are created. Set the construction contract after the design` : `with a design contract of ${peso(p.total)} and the ${p.content && p.content.payments ? p.content.payments.length : 0} payment milestones from the proposal${ballparkOf(p) ? `. The attached construction ball park estimate of ${peso(((ballparkOf(p).content || {}).finance || {}).construction || 0)} is saved in the project notes only; no construction payments are created` : ""}`}. ${p.client_email ? `When the client creates an account with ${esc(p.client_email)}, they see their project automatically.` : "No client email on the proposal, so link their account in Team & Access after they sign up."}`}</p>
   <label class="f" for="ob-name">Project name<input id="ob-name" value="${esc(last ? last + " Residence" : p.title)}"></label>
   <div class="row end"><div></div><div class="row"><button class="btn" data-a="close">Cancel</button><button class="btn primary" data-a="onboard-go" data-id="${p.id}">Onboard client</button></div></div>`);
 }
@@ -349,20 +350,20 @@ async function showPublicProposal(token) {
   let p;
   try { p = await q(sb.rpc("proposal_by_token", { t: token })); } catch (e) { p = null; }
   if (!p) { box.innerHTML = `<div class="acard" style="margin:40px auto"><img src="logo.png" alt="LDM Construction"><h2>Proposal not found</h2><p>This link may be incomplete. Please check the link LDM sent you, or contact us at 0945 681 0515.</p></div>`; return; }
-  const st = propStatus(p), done = ["accepted", "onboarded"].includes(p.status), bp = ballparkOf(p), designFirst = !!bp || p.kind === "Construction";
+  const st = propStatus(p), done = ["accepted", "onboarded"].includes(p.status), bp = ballparkOf(p), designFirst = !!bp || p.kind === "Construction", isCPA = p.kind === "Cost Plus";
   box.innerHTML = `<div class="pub">
     <div class="card no-print pub-card">
-      ${done ? `<h2>Thank you, ${esc(p.accepted_name)}!</h2><p>You accepted this proposal on ${longDate((p.responded_at || "").slice(0, 10))}. ${designFirst ? "We'll start with the design. LDM will be in touch about the first design payment, and the construction price will be finalized with you after the design." : "LDM will be in touch about the down payment and next steps."}</p>
+      ${done ? `<h2>Thank you, ${esc(p.accepted_name)}!</h2><p>You accepted this ${isCPA ? "agreement" : "proposal"} on ${longDate((p.responded_at || "").slice(0, 10))}. ${isCPA ? "LDM will be in touch about mobilization and the initial project fund. Every project cost will appear in your LDM portal under Project Costs." : designFirst ? "We'll start with the design. LDM will be in touch about the first design payment, and the construction price will be finalized with you after the design." : "LDM will be in touch about the down payment and next steps."}</p>
         <p class="small">Create your client account to follow your project's progress, payments and reports. Use the same email LDM has for you.</p><div class="row"><a class="btn primary" href="${location.pathname}#signup">Create my client account</a><a class="btn" href="${location.pathname}">Sign in</a></div>`
       : p.status === "declined" ? `<h2>Proposal declined</h2><p>You declined this proposal. If you change your mind or would like a revised proposal, contact LDM at 0945 681 0515.</p>`
       : st === "expired" ? `<h2>This proposal has expired</h2><p>It was valid for ${p.valid_days} days from ${longDate(p.proposal_date)}. Please contact LDM at 0945 681 0515 for an updated proposal.</p>`
-      : `<h2>${bp ? "Your design cost proposal, with a construction ball park estimate" : p.kind === "Construction" ? "Your construction cost proposal (ball park figures)" : "Your design cost proposal"}</h2><p class="small muted" style="margin:0">Please review the scope, terms and payment schedule below. Valid until ${longDate(ymd(propExpiry(p)))}.</p>
+      : `<h2>${isCPA ? "Your construction management agreement (cost plus)" : bp ? "Your design cost proposal, with a construction ball park estimate" : p.kind === "Construction" ? "Your construction cost proposal (ball park figures)" : "Your design cost proposal"}</h2><p class="small muted" style="margin:0">Please review the scope, terms and payment schedule below. Valid until ${longDate(ymd(propExpiry(p)))}.</p>
         ${designFirst ? `<div class="pub-steps"><div><b>1. Design first</b><span>Accepting starts the design. You pay the ${bp ? "design fee" : "design and services fees"} on the schedule shown.</span></div><div><b>2. Construction after design</b><span>The construction cost is a ball park estimate so you know what to expect. It isn't a contract or a payment schedule. The final construction price is agreed after the design is finished.</span></div></div>` : ""}
         <div id="pub-msg"></div>
         <label class="f" for="pub-name">Your full name<input id="pub-name" value="${esc(p.client_name)}" autocomplete="name"></label>
-        <label class="checkrow"><input type="checkbox" id="pub-agree"> ${designFirst ? `I accept the ${bp ? "Design Cost Proposal" : "design and services cost"}, its terms and payment schedule, so the design can start. I understand the construction cost is a ball park estimate only, and the construction contract price will be finalized after the design.` : "I have read and agree to the scope of work, terms and conditions, and payment schedule."}</label>
+        <label class="checkrow"><input type="checkbox" id="pub-agree"> ${isCPA ? "I have read and agree to this Agreement: I will pay the actual direct cost of the works plus the project management fee, under the terms above." : designFirst ? `I accept the ${bp ? "Design Cost Proposal" : "design and services cost"}, its terms and payment schedule, so the design can start. I understand the construction cost is a ball park estimate only, and the construction contract price will be finalized after the design.` : "I have read and agree to the scope of work, terms and conditions, and payment schedule."}</label>
         <label class="f" for="pub-note">Message to LDM (optional)<textarea id="pub-note" rows="2"></textarea></label>
-        <div class="row"><button class="btn primary" data-a="pub-accept">${designFirst ? "Accept and start the design" : "Accept proposal"}</button><button class="btn" data-a="pub-decline">Decline</button><button class="btn" data-a="print">Print or save as PDF</button></div>`}
+        <div class="row"><button class="btn primary" data-a="pub-accept">${isCPA ? "Accept agreement" : designFirst ? "Accept and start the design" : "Accept proposal"}</button><button class="btn" data-a="pub-decline">Decline</button><button class="btn" data-a="print">Print or save as PDF</button></div>`}
     </div>
     ${proposalDoc(p)}</div>`;
   box.dataset.token = token;
@@ -377,8 +378,8 @@ document.addEventListener("click", async ev => {
   try {
     if (a === "new-prop") proposalForm();
     else if (a === "open-prop") { S.viewProposal = id; location.hash = "proposal"; render(); }
-    else if (a === "edit-prop") { const x = S.proposals.find(y => y.id === id); x.kind === "Construction" ? constructionForm(x) : proposalForm(x); }
-    else if (a === "dup-prop") { const x = S.proposals.find(y => y.id === id); x.kind === "Construction" ? constructionForm(x, true) : proposalForm(x, true); }
+    else if (a === "edit-prop") { const x = S.proposals.find(y => y.id === id); x.kind === "Construction" ? constructionForm(x) : x.kind === "Cost Plus" ? costPlusForm(x) : proposalForm(x); }
+    else if (a === "dup-prop") { const x = S.proposals.find(y => y.id === id); x.kind === "Construction" ? constructionForm(x, true) : x.kind === "Cost Plus" ? costPlusForm(x, true) : proposalForm(x, true); }
     else if (a === "pp-calc-on") { calcRead(); PDRAFT.calc = calcTemplate(); const m = /(\d+(?:\.\d+)?)\s*sqm/i.exec(PDRAFT.title || ""); PDRAFT.calc.area = calcIsC() ? (+PDRAFT.content.tl.area || (m ? +m[1] : 0)) : (m ? +m[1] : 0); calcDraw(); }
     else if (a === "pp-calc-off") { calcRead(); PDRAFT.calc = null; calcDraw(); }
     else if (a === "pp-calc-add") { calcRead(); PDRAFT.calc.lines.push({ item: "", scopes: [], sheets: 0, basis: "lot", rate: 0, min: 0 }); calcDraw(); }
