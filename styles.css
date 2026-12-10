@@ -536,3 +536,6 @@ div.due.review { border-left-color: var(--warn); }
 .cpa .cpa-bd td.c { width: 1%; white-space: nowrap; text-align: center; font-weight: 700; }
 .cpa .cpa-bd td.r { text-align: right; width: 28%; }
 .cpa .cpa-bdt td { font-weight: 800; }
+.xa-dp { display: grid; grid-template-columns: 120px 1fr 70px 130px auto; gap: 8px; align-items: center; margin-bottom: 6px; }
+.xa-dp input { background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; font: inherit; color: var(--ink); font-size: 13px; width: 100%; }
+.xa-dpamt { font-family: var(--mono); font-size: 12px; text-align: right; }

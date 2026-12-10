@@ -15,15 +15,23 @@ begin
     new_id := 'p-' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 10);
     insert into public.projects (id, name, client_name, contact, scope, location, status, phase, onboard_date, start_date, notes)
     values (new_id, coalesce(nullif(trim(project_name), ''), p.title), p.client_name, concat_ws(' · ', nullif(p.client_email, ''), nullif(p.client_phone, '')),
-            p.title, p.location, 'Onboarded', 'Mobilization', current_date,
+            p.title, p.location, 'Onboarded', case when coalesce((p.content ->> 'design_fee')::numeric, 0) > 0 then 'Design' else 'Mobilization' end, current_date,
             coalesce(to_date(nullif(p.content ->> 'start_month', '') || '-01', 'YYYY-MM-DD'), current_date),
             'From cost plus agreement ' || p.proposal_no || '.');
     insert into public.project_finance (project_id, design_contract, construction_contract, direct_cost, contract_type, pm_fee_pct, pm_fee_billing)
-    values (new_id, 0, p.total, coalesce(nullif((p.content ->> 'owner_budget')::numeric, 0), (p.content ->> 'budget')::numeric, 0), 'cost_plus', coalesce((p.content ->> 'fee_pct')::numeric, 0),
+    values (new_id, coalesce((p.content ->> 'design_fee')::numeric, 0), p.total - coalesce((p.content ->> 'design_fee')::numeric, 0), coalesce(nullif((p.content ->> 'owner_budget')::numeric, 0), (p.content ->> 'budget')::numeric, 0), 'cost_plus', coalesce((p.content ->> 'fee_pct')::numeric, 0),
             case when p.content ->> 'fee_billing' = 'monthly' then 'monthly' else 'closeout' end);
+    if coalesce((p.content ->> 'design_fee')::numeric, 0) > 0 then
+      for pay in select * from jsonb_array_elements(coalesce(p.content -> 'design_payments', '[]'::jsonb)) loop
+        i := i + 1;
+        insert into public.project_milestones (project_id, stage, label, milestone, percent, amount, sort)
+        values (new_id, 'Design', coalesce(pay ->> 'label', ''), coalesce(pay ->> 'milestone', ''), coalesce((pay ->> 'pct')::numeric, 0),
+                round((p.content ->> 'design_fee')::numeric * coalesce((pay ->> 'pct')::numeric, 0) / 100, 2), i);
+      end loop;
+    end if;
     if coalesce((p.content ->> 'deposit')::numeric, 0) > 0 then
       insert into public.project_milestones (project_id, stage, label, milestone, percent, amount, sort)
-      values (new_id, 'Construction', 'Initial project fund', 'Before mobilization', 0, (p.content ->> 'deposit')::numeric, 1);
+      values (new_id, 'Construction', 'Initial project fund', 'Before mobilization', 0, (p.content ->> 'deposit')::numeric, i + 1);
     end if;
     update public.proposals set status = 'onboarded', project_id = new_id where id = p.id;
     if coalesce(p.client_email, '') <> '' then
