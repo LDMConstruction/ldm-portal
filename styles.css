@@ -281,7 +281,7 @@ td select { background: var(--paper); border: 1px solid var(--line); border-radi
 .ph-edit input { background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font-size: 13px; }
 select { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; }
 input[type=month] { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
-.report-doc { background: #fff; color: #000; border: 1px solid var(--line); border-radius: 8px; padding: 36px 40px; display: flex; flex-direction: column; gap: 20px; width: 900px; max-width: none; flex-shrink: 0; }
+.report-doc { background: #fff; color: #000; border: 1px solid var(--line); border-radius: 8px; padding: 36px 40px; display: flex; flex-direction: column; gap: 20px; max-width: 900px; width: 100%; }
 .report-doc h3 { font: 700 13px var(--display); text-transform: uppercase; letter-spacing: .08em; color: #087f7b; margin: 0 0 6px; }
 .report-doc section p { font-size: 14.5px; line-height: 1.55; }
 .rd-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; border-bottom: 3px solid #0ebcb6; padding-bottom: 14px; flex-wrap: wrap; }
@@ -305,6 +305,7 @@ input[type=month] { background: var(--panel); border: 1px solid var(--line); bor
 .rd-foot { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; border-top: 1px solid #ccc; padding-top: 14px; }
 .rd-foot b { font-size: 15px; }
 .rd-addr { font-size: 11px; color: #777; margin: 0; text-align: center; }
+@media (max-width: 640px) { .report-doc { padding: 20px; } .rd-info, .rd-two, .rd-photos, .rd-foot { grid-template-columns: 1fr; } .rd-head div { align-items: flex-start; text-align: left; } }
 @media print {
   @page { size: A4; margin: 14mm; }
   body { background: #fff !important; }
@@ -325,7 +326,7 @@ input[type=month] { background: var(--panel); border: 1px solid var(--line); bor
 .bitems td:first-child input { min-width: 180px; }
 .bitems td { padding: 4px 6px; }
 /* ---------- design cost proposal (matches the LDM Word proposal) ---------- */
-.pdoc { --pnavy: #2d3a66; background: #fff; color: #000; border: 1px solid var(--line); border-radius: 6px; width: 840px; max-width: none; flex-shrink: 0; font-family: Arial, Helvetica, sans-serif; font-size: 13px; line-height: 1.45; overflow: hidden; }
+.pdoc { --pnavy: #2d3a66; background: #fff; color: #000; border: 1px solid var(--line); border-radius: 6px; width: 100%; max-width: 840px; font-family: Arial, Helvetica, sans-serif; font-size: 13px; line-height: 1.45; overflow: hidden; }
 .pd-head { display: block; width: 100%; height: auto; }
 .pd-body { padding: 10px 44px 26px; display: flex; flex-direction: column; gap: 12px; }
 .pd-body p { margin: 0; }
@@ -375,7 +376,7 @@ input[type=month] { background: var(--panel); border: 1px solid var(--line); bor
 .checkrow { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; }
 .pub { max-width: 860px; margin: 0 auto; padding: 20px 16px 60px; display: flex; flex-direction: column; gap: 16px; }
 .pub-card { border-top: 4px solid var(--brand); }
-@media (max-width: 700px) { .pp-item { grid-template-columns: 26px 1fr auto; } .pp-item textarea { grid-column: 2 / 3; } .pp-pay { grid-template-columns: 1fr 70px 16px; } .pp-pay input[data-k=milestone], .pp-pay b { grid-column: 1 / -1; } .steps4 { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 700px) { .pd-body { padding: 10px 18px 20px; } .pd-meta, .pd-sign { grid-template-columns: 1fr; } .pp-item { grid-template-columns: 26px 1fr auto; } .pp-item textarea { grid-column: 2 / 3; } .pp-pay { grid-template-columns: 1fr 70px 16px; } .pp-pay input[data-k=milestone], .pp-pay b { grid-column: 1 / -1; } .steps4 { grid-template-columns: 1fr 1fr; } }
 @media print {
   #public .pub { padding: 0; } .pdoc { border: none; border-radius: 0; max-width: none; }
   .pd-bar, .pd-scope th, .pd-pay th, .pd-total td, .pd-ptotal td, .pd-foot { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -489,6 +490,7 @@ div.due.review { border-left-color: var(--warn); }
 .cj-last .cj-n, .cj-last .cj-h, .cj-last .cj-tag { color: #8a6a1f; }
 .cj-last .cj-dot { border-color: #c9a54e; box-shadow: inset 0 0 0 3px #fff, inset 0 0 0 9px #c9a54e; }
 .cj-last .cj-tag { background: #f6eedb; }
+@media (max-width: 640px) { .cj-track { grid-template-columns: 1fr; gap: 12px; } .cj-track::before { display: none; } }
 /* cost plus ledger */
 .lg-tiles { margin-bottom: 16px; }
 .lg-grid { margin-bottom: 16px; }
@@ -534,6 +536,3 @@ div.due.review { border-left-color: var(--warn); }
 .cpa .cpa-bd td.c { width: 1%; white-space: nowrap; text-align: center; font-weight: 700; }
 .cpa .cpa-bd td.r { text-align: right; width: 28%; }
 .cpa .cpa-bdt td { font-weight: 800; }
-
-/* documents keep their desktop layout on every screen and are scaled down to fit (see fitDocs in portal.js) */
-@media print { .pdoc, .report-doc { zoom: 1 !important; width: auto !important; } }
