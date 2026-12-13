@@ -131,7 +131,12 @@ const PAID = { petty_cash: "Petty cash", out_of_pocket: "Out of pocket", company
 function vRunning() {
   const t = pettyTotals(IS("owner") ? ME.id : null);
   const m = S.runMonth;
-  const list = S.costs.filter(c => (c.date || "").startsWith(m) && (IS("owner") ? c.createdBy === ME.id : true)).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  // employees see every cost logged on their projects (by anyone); the petty cash tiles above still use only their own
+  const team = IS("employee") && !S.costLogErr && S.costLog, onlyMine = !team || S.runMine;
+  const src = team && !S.runMine ? S.costLog : S.costs;
+  const list = src.filter(c => (c.date || "").startsWith(m) && (IS("owner") ? c.createdBy === ME.id : true) && (!S.runPid || c.projectId === S.runPid)).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  const who = id => id === ME.id ? "You" : ((S.names || {})[id] || "LDM");
+  const pids = [...new Set((team || S.costs).map(c => c.projectId))];
   const byCat = {}; list.forEach(c => { const k = (c.stage === "Design" ? "Design · " : "") + c.category; byCat[k] = (byCat[k] || 0) + c.amount; });
   const monthTotal = list.reduce((a, c) => a + c.amount, 0);
   const recv = S.petty.filter(p => IS("owner") ? p.employeeId === ME.id : true);
@@ -145,11 +150,14 @@ function vRunning() {
     <div class="tile"><span class="k">Out of pocket</span><span class="v">${peso(t.oop)}</span><span class="h">to be reimbursed to you</span></div>
   </div>
   <div class="two">
-    <div class="card scroll"><div class="row" style="justify-content:space-between"><h2>Expenses for ${MONTHS[+m.slice(5) - 1]} ${m.slice(0, 4)}</h2><input type="month" id="rm" value="${m}" data-local="runMonth" aria-label="Month"></div>
-      ${list.length ? `<table><thead><tr><th>Date</th><th>Project</th><th>Category</th><th>Description</th><th>Paid from</th><th class="num">Amount</th></tr></thead><tbody>
-      ${list.map(c => `<tr class="${c.reimbursed ? "" : "click"}" ${c.reimbursed ? "" : `data-a="edit-exp" data-id="${c.id}"`}><td class="small">${fmtD(c.date)}</td><td>${esc(projName(c.projectId))}</td><td class="small">${c.stage === "Design" ? `<span class="chip">Design</span> ` : ""}${esc(c.category)}</td><td class="small">${esc(c.description)}</td>
-        <td class="small">${PAID[c.paidFrom] || ""}${c.paidFrom === "out_of_pocket" || c.paidFrom === "client" ? (c.reimbursed ? ` <span class="chip Ongoing">Reimbursed</span>` : ` <span class="chip Proposal">Pending</span>`) : ""}</td><td class="num">${peso(c.amount)}</td></tr>`).join("")}
-      </tbody><tfoot><tr><td colspan="5">Total</td><td class="num">${peso(monthTotal)}</td></tr></tfoot></table>` : `<div class="empty">No expenses logged this month.</div>`}
+    <div class="card scroll"><div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><h2>${onlyMine && team ? "My expenses" : "Expenses"} for ${MONTHS[+m.slice(5) - 1]} ${m.slice(0, 4)}</h2>
+        <div class="row" style="gap:8px">${team ? `<select id="rm-who" aria-label="Whose costs"><option value="">Everyone on my projects</option><option value="mine" ${S.runMine ? "selected" : ""}>Only mine</option></select>` : ""}
+        ${pids.length > 1 ? `<select id="rm-p" aria-label="Project"><option value="">All projects</option>${pids.map(x => `<option value="${x}" ${x === S.runPid ? "selected" : ""}>${esc(projName(x))}</option>`).join("")}</select>` : ""}
+        <input type="month" id="rm" value="${m}" data-local="runMonth" aria-label="Month"></div></div>
+      ${list.length ? `<table><thead><tr><th>Date</th><th>Project</th><th>Category</th><th>Description</th>${team && !S.runMine ? "<th>Logged by</th>" : ""}<th>Paid from</th><th class="num">Amount</th></tr></thead><tbody>
+      ${list.map(c => { const canEdit = !c.reimbursed && (!team || c.createdBy === ME.id); return `<tr class="${canEdit ? "click" : ""}" ${canEdit ? `data-a="edit-exp" data-id="${c.id}"` : ""}><td class="small">${fmtD(c.date)}</td><td>${esc(projName(c.projectId))}</td><td class="small">${c.stage === "Design" ? `<span class="chip">Design</span> ` : ""}${esc(c.category)}</td><td class="small">${esc(c.description)}</td>${team && !S.runMine ? `<td class="small">${esc(who(c.createdBy))}</td>` : ""}
+        <td class="small">${PAID[c.paidFrom] || ""}${c.paidFrom === "out_of_pocket" || c.paidFrom === "client" ? (c.reimbursed ? ` <span class="chip Ongoing">Reimbursed</span>` : ` <span class="chip Proposal">Pending</span>`) : ""}</td><td class="num">${peso(c.amount)}</td></tr>`; }).join("")}
+      </tbody><tfoot><tr><td colspan="${team && !S.runMine ? 6 : 5}">Total</td><td class="num">${peso(monthTotal)}</td></tr></tfoot></table>` : `<div class="empty">No expenses logged this month.</div>`}
     </div>
     <div style="display:flex;flex-direction:column;gap:16px">
       <div class="card"><h2>By category this month</h2>${Object.keys(byCat).length ? `<table><tbody>${Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${peso(v)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">Nothing yet.</div>`}</div>
@@ -157,36 +165,6 @@ function vRunning() {
     </div>
   </div>`;
 }
-
-/* Employees: every cost logged on the projects they are assigned to, by anyone (read only; their own rows stay editable) */
-function vCostLog() {
-  if (S.costLogErr) return `<div class="head"><h1>Cost log</h1></div><div class="card"><p style="margin-top:0"><b>The cost log couldn't be loaded.</b></p><p class="small">Ask the owner to run <b>update-012.sql</b> in Supabase. Details: <code>${esc(S.costLogErr)}</code></p></div>`;
-  const all = S.costLog || [], projects = [...new Set(all.map(c => c.projectId))];
-  const pid = projects.includes(S.logPid) ? S.logPid : "", m = S.logMonth || "", cat = S.logCat || "";
-  const months = [...new Set(all.map(c => (c.date || "").slice(0, 7)))].sort().reverse();
-  const list = all.filter(c => (!pid || c.projectId === pid) && (!m || (c.date || "").startsWith(m)) && (!cat || c.category === cat));
-  const cats = [...new Set(all.filter(c => !pid || c.projectId === pid).map(c => c.category))].sort();
-  const total = list.reduce((a, c) => a + c.amount, 0);
-  const byCat = {}; list.forEach(c => byCat[c.category] = (byCat[c.category] || 0) + c.amount);
-  const who = id => id === ME.id ? "You" : (S.names[id] || "LDM");
-  const mName = k => new Date(+k.slice(0, 4), +k.slice(5, 7) - 1, 1).toLocaleDateString("en-PH", { month: "long", year: "numeric" });
-  return `
-  <div class="head"><div><h1>Cost log</h1><p class="sub">Every cost logged on your projects, by everyone on the team. Tap one of your own entries to edit it.</p></div></div>
-  <div class="card"><div class="row" style="flex-wrap:wrap;gap:10px">
-    <select id="cl-p" aria-label="Project"><option value="">All my projects</option>${projects.map(x => `<option value="${x}" ${x === pid ? "selected" : ""}>${esc(projName(x))}</option>`).join("")}</select>
-    <select id="cl-m" aria-label="Month"><option value="">All months</option>${months.map(x => `<option value="${x}" ${x === m ? "selected" : ""}>${mName(x)}</option>`).join("")}</select>
-    <select id="cl-c" aria-label="Category"><option value="">All categories</option>${cats.map(x => `<option ${x === cat ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>
-    <span class="small" style="margin-left:auto">${list.length} item${list.length === 1 ? "" : "s"} · <b>${peso(total)}</b></span></div></div>
-  <div class="two">
-    <div class="card scroll">${list.length ? `<table><thead><tr><th>Date</th><th>Project</th><th>Category</th><th>Description</th><th>Logged by</th><th>Paid from</th><th class="num">Amount</th></tr></thead><tbody>
-      ${list.map(c => { const mine = c.createdBy === ME.id && !c.reimbursed; return `<tr class="${mine ? "click" : ""}" ${mine ? `data-a="edit-exp" data-id="${c.id}"` : ""}><td class="small">${fmtD(c.date)}</td><td>${esc(projName(c.projectId))}</td>
-        <td class="small">${c.stage === "Design" ? `<span class="chip">Design</span> ` : ""}${esc(c.category)}</td><td class="small">${esc(c.description || "—")}</td><td class="small">${esc(who(c.createdBy))}</td><td class="small">${PAID[c.paidFrom] || ""}</td><td class="num">${peso(c.amount)}</td></tr>`; }).join("")}
-      </tbody><tfoot><tr><td colspan="6">Total</td><td class="num">${peso(total)}</td></tr></tfoot></table>` : `<div class="empty">No costs ${pid || m || cat ? "match these filters" : "logged on your projects yet"}.</div>`}</div>
-    <div class="card"><h2>By category</h2>${Object.keys(byCat).length ? `<table><tbody>${Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td><a href="#" data-a="cl-cat" data-c="${esc(k)}">${esc(k)}</a></td><td class="num">${peso(v)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">Nothing yet.</div>`}</div>
-  </div>`;
-}
-document.addEventListener("change", e => { const k = { "cl-p": "logPid", "cl-m": "logMonth", "cl-c": "logCat" }[e.target.id]; if (k) { S[k] = e.target.value; if (k === "logPid") S.logCat = ""; render(); } });
-document.addEventListener("click", e => { const el = e.target.closest && e.target.closest("[data-a=cl-cat]"); if (el) { e.preventDefault(); S.logCat = el.dataset.c; render(); } });
 
 function expenseForm(c) {
   const projs = S.projects.filter(p => p.status !== "Proposal" && p.status !== "Completed");
@@ -517,11 +495,11 @@ document.addEventListener("change", e => {
 /* ---------- navigation by role ---------- */
 const NAV = {
   owner: [["overview", "Dashboard"], ["proposals", "Proposals"], ["progress", "Project Progress"], ["reports", "Weekly Reports"], ["clients", "Clients"], ["phases", "Projects & Phases"], ["capacity", "Capacity by Quarter"], ["costs", "Monthly Costs"], ["collections", "Collections"], ["billing", "Billing & Payments"], ["ledger", "Cost Plus Ledger"], ["profit", "Profit"], ["petty", "Petty Cash"], ["team", "Team & Access"]],
-  employee: [["progress", "Progress"], ["running", "Running Cost"], ["costlog", "Cost Log"], ["reports", "Weekly Reports"]],
+  employee: [["progress", "Progress"], ["running", "Running Cost"], ["reports", "Weekly Reports"]],
   client: [["home", "My Project"], ["ledger", "Project Costs"], ["billing", "Billing & Payments"], ["reports", "Progress Reports"]]
 };
 const VIEWS = { overview: vOverview, progress: vProgress, clients: vClients, phases: vPhases, capacity: vCapacity, costs: vCosts, collections: vCollections, profit: vProfit,
-  running: vRunning, petty: vPetty, reports: vReports, report: vReport, team: vTeam, home: vHome, billing: vRequests, bill: vBill, proposals: vProposals, proposal: vProposal, requests: vRequests, payreq: vPayReq, ledger: vLedger, costlog: vCostLog };
+  running: vRunning, petty: vPetty, reports: vReports, report: vReport, team: vTeam, home: vHome, billing: vRequests, bill: vBill, proposals: vProposals, proposal: vProposal, requests: vRequests, payreq: vPayReq, ledger: vLedger };
 function navList() { return (NAV[ROLE] || []).filter(([k]) => k !== "ledger" || (S.ledger || []).length || (IS("owner") && (S.ledgerErr || S.projects.some(p => p.contractType === "cost_plus")))); }
 function allowed() { return navList().map(x => x[0]).concat(["report"], IS("employee") ? [] : ["bill", "proposal", "payreq"]); }
 function current() { if (location.hash === "#requests") return "billing"; const h = location.hash.slice(1); return allowed().includes(h) && VIEWS[h] ? h : (NAV[ROLE] || [["overview"]])[0][0]; }
@@ -623,3 +601,5 @@ new MutationObserver(muts => { if (muts.some(m => [...m.addedNodes].some(n => n.
 addEventListener("resize", queueFit);
 
 addEventListener("afterprint", queueFit);
+
+document.addEventListener("change", e => { if (e.target.id === "rm-who") { S.runMine = e.target.value === "mine"; render(); } else if (e.target.id === "rm-p") { S.runPid = e.target.value; render(); } });
