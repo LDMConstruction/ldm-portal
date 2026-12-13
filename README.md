@@ -38,6 +38,7 @@ When the portal gets new features, run the matching update file once in the SQL 
 | `supabase/update-009.sql` | Cost plus contracts: direct cost + PM fee %, and clients see every construction cost (Project Costs) |
 | `supabase/update-010.sql` | Cost plus PM fee billing per project: monthly or at close out |
 | `supabase/update-011.sql` | Cost plus agreements: onboarding creates a cost plus project and the initial project fund payment (needs 009 and 010) |
+| `supabase/update-012.sql` | Employees see every cost logged on their assigned projects (Cost Log tab), read only |
 
 Update files are safe to run again if you're not sure whether you already ran one.
 

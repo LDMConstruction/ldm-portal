@@ -63,6 +63,7 @@ async function loadAll() {
       q(sb.from("costs").select("*").order("date", { ascending: false })), q(sb.from("petty_cash").select("*").order("date", { ascending: false })),
       q(sb.from("reports").select("*").order("week_start", { ascending: false })), q(sb.from("project_members").select("*")), q(sb.rpc("people_names"))]);
     S.costs = c.map(fromCost); S.petty = p.map(fromPetty); S.reports = r; S.members = m; S.names = Object.fromEntries(n.map(x => [x.id, x.full_name]));
+    S.costLog = await sb.rpc("project_cost_log").then(x => { S.costLogErr = x.error ? x.error.message : ""; return (x.data || []).map(fromCost); }, e => { S.costLogErr = String(e && e.message || e); return []; });
   } else if (IS("client")) {
     S.ledger = await sb.rpc("cost_plus_ledger").then(r => { S.ledgerErr = r.error ? r.error.message || String(r.error) : ""; return r.data || []; }, e => { S.ledgerErr = String(e && e.message || e); return []; });
     const [sum, k, r, n, bl, cc, ms, cp] = await Promise.all([q(sb.rpc("client_summary")), q(sb.from("collections").select("*").order("date", { ascending: false })),
@@ -156,6 +157,36 @@ function vRunning() {
     </div>
   </div>`;
 }
+
+/* Employees: every cost logged on the projects they are assigned to, by anyone (read only; their own rows stay editable) */
+function vCostLog() {
+  if (S.costLogErr) return `<div class="head"><h1>Cost log</h1></div><div class="card"><p style="margin-top:0"><b>The cost log couldn't be loaded.</b></p><p class="small">Ask the owner to run <b>update-012.sql</b> in Supabase. Details: <code>${esc(S.costLogErr)}</code></p></div>`;
+  const all = S.costLog || [], projects = [...new Set(all.map(c => c.projectId))];
+  const pid = projects.includes(S.logPid) ? S.logPid : "", m = S.logMonth || "", cat = S.logCat || "";
+  const months = [...new Set(all.map(c => (c.date || "").slice(0, 7)))].sort().reverse();
+  const list = all.filter(c => (!pid || c.projectId === pid) && (!m || (c.date || "").startsWith(m)) && (!cat || c.category === cat));
+  const cats = [...new Set(all.filter(c => !pid || c.projectId === pid).map(c => c.category))].sort();
+  const total = list.reduce((a, c) => a + c.amount, 0);
+  const byCat = {}; list.forEach(c => byCat[c.category] = (byCat[c.category] || 0) + c.amount);
+  const who = id => id === ME.id ? "You" : (S.names[id] || "LDM");
+  const mName = k => new Date(+k.slice(0, 4), +k.slice(5, 7) - 1, 1).toLocaleDateString("en-PH", { month: "long", year: "numeric" });
+  return `
+  <div class="head"><div><h1>Cost log</h1><p class="sub">Every cost logged on your projects, by everyone on the team. Tap one of your own entries to edit it.</p></div></div>
+  <div class="card"><div class="row" style="flex-wrap:wrap;gap:10px">
+    <select id="cl-p" aria-label="Project"><option value="">All my projects</option>${projects.map(x => `<option value="${x}" ${x === pid ? "selected" : ""}>${esc(projName(x))}</option>`).join("")}</select>
+    <select id="cl-m" aria-label="Month"><option value="">All months</option>${months.map(x => `<option value="${x}" ${x === m ? "selected" : ""}>${mName(x)}</option>`).join("")}</select>
+    <select id="cl-c" aria-label="Category"><option value="">All categories</option>${cats.map(x => `<option ${x === cat ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>
+    <span class="small" style="margin-left:auto">${list.length} item${list.length === 1 ? "" : "s"} · <b>${peso(total)}</b></span></div></div>
+  <div class="two">
+    <div class="card scroll">${list.length ? `<table><thead><tr><th>Date</th><th>Project</th><th>Category</th><th>Description</th><th>Logged by</th><th>Paid from</th><th class="num">Amount</th></tr></thead><tbody>
+      ${list.map(c => { const mine = c.createdBy === ME.id && !c.reimbursed; return `<tr class="${mine ? "click" : ""}" ${mine ? `data-a="edit-exp" data-id="${c.id}"` : ""}><td class="small">${fmtD(c.date)}</td><td>${esc(projName(c.projectId))}</td>
+        <td class="small">${c.stage === "Design" ? `<span class="chip">Design</span> ` : ""}${esc(c.category)}</td><td class="small">${esc(c.description || "—")}</td><td class="small">${esc(who(c.createdBy))}</td><td class="small">${PAID[c.paidFrom] || ""}</td><td class="num">${peso(c.amount)}</td></tr>`; }).join("")}
+      </tbody><tfoot><tr><td colspan="6">Total</td><td class="num">${peso(total)}</td></tr></tfoot></table>` : `<div class="empty">No costs ${pid || m || cat ? "match these filters" : "logged on your projects yet"}.</div>`}</div>
+    <div class="card"><h2>By category</h2>${Object.keys(byCat).length ? `<table><tbody>${Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td><a href="#" data-a="cl-cat" data-c="${esc(k)}">${esc(k)}</a></td><td class="num">${peso(v)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">Nothing yet.</div>`}</div>
+  </div>`;
+}
+document.addEventListener("change", e => { const k = { "cl-p": "logPid", "cl-m": "logMonth", "cl-c": "logCat" }[e.target.id]; if (k) { S[k] = e.target.value; if (k === "logPid") S.logCat = ""; render(); } });
+document.addEventListener("click", e => { const el = e.target.closest && e.target.closest("[data-a=cl-cat]"); if (el) { e.preventDefault(); S.logCat = el.dataset.c; render(); } });
 
 function expenseForm(c) {
   const projs = S.projects.filter(p => p.status !== "Proposal" && p.status !== "Completed");
@@ -486,11 +517,11 @@ document.addEventListener("change", e => {
 /* ---------- navigation by role ---------- */
 const NAV = {
   owner: [["overview", "Dashboard"], ["proposals", "Proposals"], ["progress", "Project Progress"], ["reports", "Weekly Reports"], ["clients", "Clients"], ["phases", "Projects & Phases"], ["capacity", "Capacity by Quarter"], ["costs", "Monthly Costs"], ["collections", "Collections"], ["billing", "Billing & Payments"], ["ledger", "Cost Plus Ledger"], ["profit", "Profit"], ["petty", "Petty Cash"], ["team", "Team & Access"]],
-  employee: [["progress", "Progress"], ["running", "Running Cost"], ["reports", "Weekly Reports"]],
+  employee: [["progress", "Progress"], ["running", "Running Cost"], ["costlog", "Cost Log"], ["reports", "Weekly Reports"]],
   client: [["home", "My Project"], ["ledger", "Project Costs"], ["billing", "Billing & Payments"], ["reports", "Progress Reports"]]
 };
 const VIEWS = { overview: vOverview, progress: vProgress, clients: vClients, phases: vPhases, capacity: vCapacity, costs: vCosts, collections: vCollections, profit: vProfit,
-  running: vRunning, petty: vPetty, reports: vReports, report: vReport, team: vTeam, home: vHome, billing: vRequests, bill: vBill, proposals: vProposals, proposal: vProposal, requests: vRequests, payreq: vPayReq, ledger: vLedger };
+  running: vRunning, petty: vPetty, reports: vReports, report: vReport, team: vTeam, home: vHome, billing: vRequests, bill: vBill, proposals: vProposals, proposal: vProposal, requests: vRequests, payreq: vPayReq, ledger: vLedger, costlog: vCostLog };
 function navList() { return (NAV[ROLE] || []).filter(([k]) => k !== "ledger" || (S.ledger || []).length || (IS("owner") && (S.ledgerErr || S.projects.some(p => p.contractType === "cost_plus")))); }
 function allowed() { return navList().map(x => x[0]).concat(["report"], IS("employee") ? [] : ["bill", "proposal", "payreq"]); }
 function current() { if (location.hash === "#requests") return "billing"; const h = location.hash.slice(1); return allowed().includes(h) && VIEWS[h] ? h : (NAV[ROLE] || [["overview"]])[0][0]; }
