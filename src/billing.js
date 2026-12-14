@@ -104,7 +104,7 @@ function newBillingFor(pid, basis) {
   else {
     const ph = applicable(p).filter(x => basis === "Total" || x !== "Design");
     const w = ph.length ? Math.floor(10000 / ph.length) / 100 : 0;
-    items = ph.map((x, i) => ({ d: x, w: i === ph.length - 1 ? r2(100 - w * (ph.length - 1)) : w, p: 0, n: p.phaseProgress ? phasePct(p, x) : 0 }));
+    items = ph.map((x, i) => ({ d: phaseName(p, x), w: i === ph.length - 1 ? r2(100 - w * (ph.length - 1)) : w, p: 0, n: p.phaseProgress ? phasePct(p, x) : 0 }));
   }
   return { project_id: pid, basis, billing_no: no, as_of: ymd(new Date()), period_start: "", period_end: "", contract_amount: basisAmount(p, basis),
     items, dp_percent: prev ? +prev.dp_percent : 0, retention_percent: prev ? +prev.retention_percent : 10, notes: "", status: "draft" };

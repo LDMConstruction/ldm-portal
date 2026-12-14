@@ -61,20 +61,42 @@ const STAGE_W = { "Design Phase": 10, "Permitting Phase": 5, "Construction Phase
 const wPhase = (p, ph) => { const o = p && p.phaseWeights && p.phaseWeights.phases; return o && o[ph] != null && o[ph] !== "" ? +o[ph] : (PHASE_W[ph] ?? 1); };
 const wStage = (p, st) => { const o = p && p.phaseWeights && p.phaseWeights.stages; return o && o[st] != null && o[st] !== "" ? +o[st] : (STAGE_W[st] ?? 1); };
 function wAvg(items) { const tw = items.reduce((a, x) => a + Math.max(0, x.w), 0); return items.length ? (tw > 0 ? items.reduce((a, x) => a + Math.max(0, x.w) * x.v, 0) / tw : items.reduce((a, x) => a + x.v, 0) / items.length) : 0; }
-function applicable(p) { const na = new Set(p.phasesNA || []); return PHASES.filter(ph => !na.has(ph)); }
-function phasePct(p, ph) { return Math.max(0, Math.min(100, +((p.phaseProgress || {})[ph]) || 0)); }
+/* Phase plan per project: the phases in each stage (renamed, added, reordered) and each phase's checklist items.
+   Standard phases keep their name as their id; added phases get their own id. Item progress lives in phaseProgress["<phase>/<item>"]. */
+const DEFAULT_ITEMS = {
+  "Design": ["Schematic design and floor plan", "3D perspectives", "Working drawings", "Sign and seal of plans"],
+  "Permitting": ["Building permit filing", "Permit release and Notice to Construct"],
+  "Mobilization": ["Site clearing", "Temporary facilities", "Layout and staking"],
+  "Demolition": ["Removal of existing works", "Hauling of debris"],
+  "Structural": ["Excavation and footings", "Columns", "Beams and slabs", "Stairs", "Roof framing"],
+  "Roofing & Masonry": ["Roofing installation", "CHB laying", "Plastering"],
+  "MEPF Roughing": ["Electrical roughing", "Plumbing and sanitary roughing", "Mechanical and aircon roughing"],
+  "Finishing": ["Tile works", "Ceiling works", "Painting", "Doors and windows", "Fixtures and accessories"],
+  "Punchlist": ["Punchlist works", "Final cleaning"],
+  "Occupancy Permit": ["Documents submission", "Inspection", "Permit release"],
+  "Turnover": ["Turnover inspection", "As built documents", "Keys, manuals and warranties"] };
+function standardItems(ph) { const l = DEFAULT_ITEMS[ph] || []; return l.map((name, i) => ({ id: "i" + (i + 1), name, w: i === l.length - 1 ? 100 - Math.floor(100 / l.length) * (l.length - 1) : Math.floor(100 / l.length) })); }
+function defaultPlan() { const items = {}; PHASES.forEach(ph => { const l = standardItems(ph); if (l.length) items[ph] = l; }); return { items }; }
+function planOf(p) { const o = p && p.phasePlan && p.phasePlan.order; return JOURNEY.map(s => ({ name: s.name, desc: s.desc, ids: o && Array.isArray(o[s.name]) ? o[s.name] : s.phases })); }
+const allPhaseIds = p => planOf(p).flatMap(s => s.ids);
+const phaseName = (p, id) => (p && p.phasePlan && p.phasePlan.names && p.phasePlan.names[id]) || id;
+const itemsOf = (p, id) => (p && p.phasePlan && p.phasePlan.items && p.phasePlan.items[id]) || [];
+const stageOfId = (p, id) => (planOf(p).find(s => s.ids.includes(id)) || {}).name || stageOfPhase(id);
+const itemPct = (p, ph, it) => Math.max(0, Math.min(100, +((p.phaseProgress || {})[ph + "/" + it.id]) || 0));
+function applicable(p) { const na = new Set(p.phasesNA || []); return allPhaseIds(p).filter(ph => !na.has(ph)); }
+function phasePct(p, ph) { const its = itemsOf(p, ph); if (its.length) return Math.round(wAvg(its.map(it => ({ w: +it.w || 0, v: itemPct(p, ph, it) })))); return Math.max(0, Math.min(100, +((p.phaseProgress || {})[ph]) || 0)); }
 function derive(p) {
   const a = applicable(p);
   if (!p.phaseProgress) return { progress: +p.progress || 0, phase: p.phase || "" };
-  const stages = JOURNEY.map(s => ({ s, ph: s.phases.filter(x => a.includes(x)) })).filter(x => x.ph.length);
+  const stages = planOf(p).map(s => ({ s, ph: s.ids.filter(x => a.includes(x)) })).filter(x => x.ph.length);
   const progress = Math.round(wAvg(stages.map(x => ({ w: wStage(p, x.s.name), v: wAvg(x.ph.map(ph => ({ w: wPhase(p, ph), v: phasePct(p, ph) }))) }))));
   const phase = a.find(ph => phasePct(p, ph) < 100) || a[a.length - 1] || "";
   return { progress, phase };
 }
-function phaseVal(p, ph) { const d = derive(p); return p.phaseProgress ? phasePct(p, ph) : (PHASES.indexOf(ph) < PHASES.indexOf(d.phase) ? 100 : 0); }
+function phaseVal(p, ph) { const d = derive(p), ids = allPhaseIds(p); return p.phaseProgress ? phasePct(p, ph) : (ids.indexOf(ph) < ids.indexOf(d.phase) ? 100 : 0); }
 function journey(p) {
   const ap = applicable(p), d = derive(p);
-  return JOURNEY.map(s => { const ph = s.phases.filter(x => ap.includes(x)); const pct = ph.length ? Math.round(wAvg(ph.map(x => ({ w: wPhase(p, x), v: phaseVal(p, x) })))) : 0;
+  return planOf(p).map(s => { const ph = s.ids.filter(x => ap.includes(x)); const pct = ph.length ? Math.round(wAvg(ph.map(x => ({ w: wPhase(p, x), v: phaseVal(p, x) })))) : 0;
     return { ...s, ph, pct, cur: ph.includes(d.phase) && pct < 100 }; }).filter(s => s.ph.length);
 }
 function currentStage(p) { const j = journey(p); return j.find(s => s.cur) || j.find(s => s.pct < 100) || j[j.length - 1] || { name: "", ph: [], pct: 0 }; }
@@ -200,13 +222,17 @@ function progressPanel() {
     const d = derive(p), f = fin(p), mob = p.mobilizationDate && parseD(p.mobilizationDate) >= today();
     return `<div class="prog">
       <div class="pn"><b data-a="edit" data-id="${p.id}">${esc(p.name)}</b><span class="small muted">${esc(p.scope || p.client || "")}</span>
-        <div class="row" style="gap:6px;margin-top:6px">${chip(p.status)}<span class="small">Now in <b>${esc(d.phase || "not set")}</b></span></div>
+        <div class="row" style="gap:6px;margin-top:6px">${chip(p.status)}<span class="small">Now in <b>${esc(phaseName(p, d.phase) || "not set")}</b></span></div>
         ${(() => { const cs = currentStage(p); return `<div class="ovr"><b>${cs.pct}%</b><span class="small muted">${esc(cs.name || "Current stage")} progress</span></div><div class="bar" style="height:8px"><i style="width:${cs.pct}%"></i></div>`; })()}
         ${ROLE !== "owner" ? "" : `<dl class="money"><dt>Design contract</dt><dd>${f.designC ? peso(f.designC) : "–"}</dd><dt>Design cost${f.designBudget ? "" : " (actual)"}</dt><dd>${f.designBasis ? peso(f.designBasis) : "–"}</dd><dt>Construction contract</dt><dd>${f.constrC ? peso(f.constrC) : "–"}</dd><dt>Direct cost</dt><dd>${f.est ? peso(f.est) : "–"}</dd><dt><b>Total contract</b></dt><dd><b>${f.contract ? peso(f.contract) : "–"}</b></dd><dt>Protected profit</dt><dd class="${f.ok ? (f.profit < 0 ? "neg" : "pos") : ""}">${f.ok ? peso(f.profit) : `<span class="small muted">set direct cost</span>`}</dd><dt>Running budget</dt><dd class="${f.running < 0 ? "neg" : ""}">${f.est ? peso(f.running) : "–"}</dd><dt>Budget at hand</dt><dd class="${f.collected - f.actual - f.designActual < 0 ? "neg" : ""}">${f.collected || f.actual || f.designActual ? peso(f.collected - f.actual - f.designActual) : "–"}</dd><dt><b>Actual profit</b></dt><dd class="${p.status === "Completed" && f.contract ? (f.actualProfit < 0 ? "neg" : "pos") : "muted"}">${p.status === "Completed" && f.contract ? `<b>${peso(f.actualProfit)}</b>` : `<span class="small">at completion</span>`}</dd></dl>`}
         <div class="meta">${mob ? `<span><b style="color:var(--ink)">Mobilizes</b> ${fmtD(p.mobilizationDate)}</span>` : p.startDate ? `<span>Started ${fmtD(p.startDate)}</span>` : ""}<span class="${isLate(p) ? "neg" : ""}">Target ${p.endDate ? fmtD(p.endDate) : "not set"}</span></div>
       </div>
-      <div class="phstages">${journeyTracker(p)}${journey(p).map(s => `<div class="phgrp"><div class="phg"><b>${esc(s.name)}</b><span>${s.pct}%</span></div><div class="phs">${s.ph.map(ph => { const v = phaseVal(p, ph); const key = p.id + "|" + ph; const idk = "ph-" + p.id + "-" + PHASES.indexOf(ph);
-        return `<label class="phr ${v >= 100 ? "done" : ph === d.phase ? "cur" : ""}" for="${idk}"><span>${esc(ph)}</span><input type="range" min="0" max="100" step="5" value="${v}" id="${idk}" data-php="${esc(key)}" style="--v:${v}%" aria-label="${esc(ph)} progress for ${esc(p.name)}"><b id="${idk}-v">${v}%</b></label>`; }).join("")}</div></div>`).join("")}</div>
+      <div class="phstages">${journeyTracker(p)}${journey(p).map(s => `<div class="phgrp"><div class="phg"><b>${esc(s.name)}</b><span>${s.pct}%</span></div><div class="phs">${s.ph.map((ph, k) => { const v = phaseVal(p, ph); const key = p.id + "|" + ph; const idk = "ph-" + p.id + "-" + s.name.length + "-" + k; const its = itemsOf(p, ph), nm = phaseName(p, ph);
+        if (its.length) { const open = (S.openPh || {})[key] ?? (ph === d.phase);
+          return `<div class="phr phi ${v >= 100 ? "done" : ph === d.phase ? "cur" : ""}"><button type="button" class="phfold" data-a="ph-open" data-k="${esc(key)}" aria-expanded="${open}">${open ? "▾" : "▸"} ${esc(nm)}</button><div class="bar" style="height:8px"><i style="width:${v}%"></i></div><b>${v}%</b></div>
+          ${open ? `<div class="itl">${its.map((it, j) => { const iv = itemPct(p, ph, it), ik = key + "|" + it.id, iid = idk + "-i" + j;
+            return `<div class="itr ${iv >= 100 ? "done" : ""}"><input type="checkbox" ${iv >= 100 ? "checked" : ""} data-ipc="${esc(ik)}" aria-label="${esc(it.name)} done"><label for="${iid}">${esc(it.name)}</label><input type="range" min="0" max="100" step="5" value="${iv}" id="${iid}" data-ipp="${esc(ik)}" style="--v:${iv}%" aria-label="${esc(it.name)} progress"><b>${iv}%</b></div>`; }).join("")}</div>` : ""}`; }
+        return `<label class="phr ${v >= 100 ? "done" : ph === d.phase ? "cur" : ""}" for="${idk}"><span>${esc(nm)}</span><input type="range" min="0" max="100" step="5" value="${v}" id="${idk}" data-php="${esc(key)}" style="--v:${v}%" aria-label="${esc(nm)} progress for ${esc(p.name)}"><b id="${idk}-v">${v}%</b></label>`; }).join("")}</div></div>`).join("")}</div>
     </div>`;
   }).join("");
 }
@@ -215,7 +241,7 @@ function summaryTable() {
   if (!list.length) return `<div class="empty">No active projects yet.</div>`;
   return `<table><thead><tr><th>Project</th><th>Status</th><th>Stage</th><th style="min-width:160px">Progress</th><th>Next date</th><th class="num">Contract</th></tr></thead><tbody>
   ${list.map(p => { const d = derive(p), f = fin(p), mob = p.mobilizationDate && parseD(p.mobilizationDate) >= today();
-    return `<tr class="click" data-a="edit" data-id="${p.id}"><td><b>${esc(p.name)}</b><div class="small muted">${esc(p.scope || p.location || "")}</div></td><td>${chip(p.status)}</td><td>${esc(currentStage(p).name || "—")}<div class="small muted">${esc(d.phase || "")}</div></td>
+    return `<tr class="click" data-a="edit" data-id="${p.id}"><td><b>${esc(p.name)}</b><div class="small muted">${esc(p.scope || p.location || "")}</div></td><td>${chip(p.status)}</td><td>${esc(currentStage(p).name || "—")}<div class="small muted">${esc(phaseName(p, d.phase) || "")}</div></td>
     <td><div class="pctrow"><div class="bar"><i style="width:${d.progress}%"></i></div><span class="small" style="font-family:var(--mono);min-width:36px;text-align:right">${d.progress}%</span></div></td>
     <td class="small">${mob ? `Mobilization<br><b>${fmtD(p.mobilizationDate)}</b>` : `Target<br><b class="${isLate(p) ? "neg" : ""}">${p.endDate ? fmtD(p.endDate) : "not set"}</b>`}</td>
     <td class="num">${f.contract ? peso(f.contract) : "–"}</td></tr>`; }).join("")}
@@ -585,15 +611,14 @@ function projectForm(p) {
     <label class="f" for="f-est">Computed direct cost, construction (₱)<input id="f-est" name="estCost" type="number" min="0" step="0.01" value="${p.estCost || ""}"></label>
     ${p.id ? `<div class="f" style="font-size:13px"><span class="muted" style="font-weight:600">Collected so far</span><b style="font:700 18px var(--display)">${peso(fin(p).collected)}</b><button type="button" class="btn sm" data-a="col-for" data-id="${p.id}">Record a collection</button></div>` : ""}
     <div class="calc" id="f-calc"></div>
-    <div class="sec">Progress per phase <span class="small muted" style="font-weight:400;text-transform:none;letter-spacing:0">the small boxes are weights: each phase within its stage, and each stage in overall progress</span> <button type="button" class="btn sm" data-a="w-reset" style="float:right">Default weights</button></div>
-    <div class="phform">${(() => { const d0 = derive(p); return PHASES.map((ph, i) => { const na = (p.phasesNA || []).includes(ph); const st = JOURNEY.find(s => s.phases[0] === ph); const v = p.phaseProgress ? phasePct(p, ph) : (i < PHASES.indexOf(d0.phase) ? 100 : 0);
-      return `${st ? `<div class="phfh"><span>${esc(st.name)}</span><label class="small fwl">Stage weight <input type="number" min="0" max="100" step="1" data-sw="${esc(st.name)}" value="${wStage(p, st.name)}" aria-label="${esc(st.name)} weight in overall progress"></label><span class="small muted fwt" data-swt="${esc(st.name)}"></span></div>` : ""}<div class="r ${na ? "na" : ""}"><span>${esc(ph)}${(JOURNEY.find(s => s.phases.includes(ph)) || { phases: [] }).phases.length > 1 ? `<label class="fwbox" title="Weight within ${esc(stageOfPhase(ph))}">wt <input type="number" class="fw" min="0" max="100" step="1" data-pw="${esc(ph)}" value="${wPhase(p, ph)}" aria-label="${esc(ph)} weight within ${esc(stageOfPhase(ph))}"></label>` : ""}</span><input type="range" min="0" max="100" step="5" value="${v}" id="fp-${i}" data-fp="${i}" aria-label="${esc(ph)} progress"><input type="number" min="0" max="100" value="${v}" id="fn-${i}" data-fn="${i}" aria-label="${esc(ph)} percent"><label class="small"><input type="checkbox" id="fa-${i}" data-fa="${i}" ${na ? "" : "checked"}> Applies</label></div>`; }).join(""); })()}</div>
+    <div class="sec">Phases and items <span class="small muted" style="font-weight:400;text-transform:none;letter-spacing:0">rename, add or reorder phases; click ▸ to open a phase's checklist items. The small boxes are weights.</span> <button type="button" class="btn sm" data-a="w-reset" style="float:right">Default weights</button></div>
+    <div class="phform" id="phform">${(PFD = pfDraft(p), "")}</div>
     <label class="f wide" for="f-notes">Notes<textarea id="f-notes" name="notes" rows="3">${esc(p.notes)}</textarea></label>
   </form>
   ${p.id ? `<p class="small muted">Actual cost logged: design ${peso(stageCost(p.id, "Design"))}, construction ${peso(stageCost(p.id, "Construction"))}, across ${S.costs.filter(c => c.projectId === p.id).length} entries.</p>` : ""}
   <div class="row end"><div class="row">${p.id ? `<button class="btn danger" data-a="del-project" data-id="${p.id}">Delete project</button><button class="btn" data-a="cost-for" data-id="${p.id}">Log a cost for this project</button>` : ""}</div>
   <div class="row"><button class="btn" data-a="close">Cancel</button><button class="btn primary" data-a="save-project" data-id="${p.id || ""}">Save</button></div></div>`);
-  updateCalc(); weightTotals();
+  updateCalc(); renderPhForm();
 }
 function updateCalc() {
   const box = document.getElementById("f-calc"); if (!box) return;
@@ -649,10 +674,10 @@ document.addEventListener("click", async ev => {
     const d = formData("pf"); ["designContract", "constructionContract", "designCost", "estCost", "feePct"].forEach(k => d[k] = d[k] === "" || d[k] === undefined ? 0 : +d[k]);
     if (d.contractType === "cost_plus") d.constructionContract = Math.round(d.estCost * (1 + d.feePct / 100) * 100) / 100; else d.feePct = 0;
     d.contract = d.designContract + d.constructionContract;
-    const pp = {}, na = [];
-    PHASES.forEach((ph, i) => { pp[ph] = Math.max(0, Math.min(100, +document.getElementById("fn-" + i).value || 0)); if (!document.getElementById("fa-" + i).checked) na.push(ph); });
-    if (d.status === "Completed") applicable({ phasesNA: na }).forEach(ph => pp[ph] = 100);
-    d.phaseWeights = readWeights();
+    readPhForm(); const out = pfOut();
+    const pp = out.pp, na = out.na;
+    d.phasePlan = out.plan; d.phaseWeights = out.weights;
+    if (d.status === "Completed") applicable({ phasesNA: na, phasePlan: out.plan }).forEach(ph => { pp[ph] = 100; itemsOf({ phasePlan: out.plan }, ph).forEach(it => pp[ph + "/" + it.id] = 100); });
     d.phaseProgress = pp; d.phasesNA = na; Object.assign(d, derive(d));
     const prev = S.projects.find(p => p.id === id) || {}; Object.keys(prev).forEach(k => { if (!(k in d) && k !== "id") d[k] = prev[k]; });
     const pid = id || newId("p"); d.updatedAt = new Date().toISOString();
@@ -688,10 +713,15 @@ document.addEventListener("input", e => { const t = e.target;
 document.addEventListener("change", async e => {
   const t = e.target;
   if (t.dataset.local) { const k = t.dataset.local; S[k] = (k === "costYear" || k === "colYear" || k === "dur") ? (+t.value || S[k]) : t.value; render(); }
-  if (t.dataset.php) { const [pid, ph] = t.dataset.php.split("|"); const p = S.projects.find(x => x.id === pid); if (!p) return;
-    const d0 = derive(p); const pp = p.phaseProgress ? { ...p.phaseProgress } : Object.fromEntries(PHASES.map((x, i) => [x, i < PHASES.indexOf(d0.phase) ? 100 : 0]));
-    pp[ph] = +t.value; const d = { ...p, phaseProgress: pp, updatedAt: new Date().toISOString() }; delete d.id; Object.assign(d, derive(d));
-    if (await write("projects/" + pid, d)) toast((() => { const cs = currentStage(S.projects.find(x => x.id === pid) || p); return `${ph} set to ${t.value}%. ${cs.name} is ${cs.pct}% done.`; })()); return; }
+  if (t.dataset.php || t.dataset.ipp || t.dataset.ipc) {
+    const [pid, ph, item] = (t.dataset.php || t.dataset.ipp || t.dataset.ipc).split("|"); const p = S.projects.find(x => x.id === pid); if (!p) return;
+    const d0 = derive(p), ids = allPhaseIds(p); const pp = p.phaseProgress ? { ...p.phaseProgress } : Object.fromEntries(ids.map((x, i) => [x, i < ids.indexOf(d0.phase) ? 100 : 0]));
+    const val = t.dataset.ipc ? (t.checked ? 100 : 0) : +t.value;
+    if (item) pp[ph + "/" + item] = val; else pp[ph] = val;
+    if (item) pp[ph] = phasePct({ ...p, phaseProgress: pp }, ph); // keep the phase figure in step with its items
+    const d = { ...p, phaseProgress: pp, updatedAt: new Date().toISOString() }; delete d.id; Object.assign(d, derive(d));
+    const what = item ? ((itemsOf(p, ph).find(x => x.id === item) || {}).name || "Item") : phaseName(p, ph);
+    if (await write("projects/" + pid, d)) toast((() => { const q2 = S.projects.find(x => x.id === pid) || p, cs = currentStage(q2); return `${what} set to ${val}%. ${cs.name} is ${cs.pct}% done.`; })()); return; }
   if (t.dataset.set) { const v = Math.max(t.dataset.set === "releaseMonths" ? 0 : 1, +t.value || 0); if (v !== +S.settings[t.dataset.set]) { S.settings = { ...S.settings, [t.dataset.set]: v }; render(); await write("settings/main", S.settings); } }
 });
 
@@ -708,8 +738,9 @@ function readWeights() {
 function weightTotals() {
   const form = document.getElementById("pf"); if (!form) return;
   JOURNEY.forEach(s => {
-    const out = form.querySelector(`[data-swt="${CSS.escape(s.name)}"]`); if (!out || s.phases.length < 2) { if (out) out.textContent = ""; return; }
-    const t = s.phases.reduce((a, ph) => { const e = form.querySelector(`[data-pw="${CSS.escape(ph)}"]`); return a + (e ? +e.value || 0 : 0); }, 0);
+    const ids = PFD ? (PFD.order[s.name] || []).filter(id => !PFD.na.has(id)) : s.phases;
+    const out = form.querySelector(`[data-swt="${CSS.escape(s.name)}"]`); if (!out || ids.length < 2) { if (out) out.textContent = ""; return; }
+    const t = ids.reduce((a, ph) => { const e = form.querySelector(`[data-pw="${CSS.escape(ph)}"]`); return a + (e ? +e.value || 0 : 0); }, 0);
     out.textContent = `phase weights total ${t}${t === 100 ? "" : " (scaled to 100)"}`;
   });
   const st = [...form.querySelectorAll("[data-sw]")].reduce((a, e) => a + (+e.value || 0), 0), sec = form.querySelector('[data-a="w-reset"]');
@@ -717,4 +748,94 @@ function weightTotals() {
 }
 document.addEventListener("input", e => { if (e.target.closest && e.target.closest("#pf [data-pw], #pf [data-sw]")) { weightTotals(); if (typeof updateCalc === "function") updateCalc(); } });
 document.addEventListener("click", e => { const b = e.target.closest && e.target.closest('[data-a="w-reset"]'); if (!b) return; e.preventDefault();
-  document.querySelectorAll("#pf [data-pw]").forEach(x => x.value = PHASE_W[x.dataset.pw]); document.querySelectorAll("#pf [data-sw]").forEach(x => x.value = STAGE_W[x.dataset.sw]); weightTotals(); if (typeof updateCalc === "function") updateCalc(); });
+  document.querySelectorAll("#pf [data-pw]").forEach(x => x.value = PHASE_W[x.dataset.pw] ?? 5); document.querySelectorAll("#pf [data-sw]").forEach(x => x.value = STAGE_W[x.dataset.sw]); weightTotals(); if (typeof updateCalc === "function") updateCalc(); });
+
+document.addEventListener("click", e => { const b = e.target.closest && e.target.closest('[data-a="ph-open"]'); if (!b) return; e.preventDefault(); S.openPh = S.openPh || {}; S.openPh[b.dataset.k] = b.getAttribute("aria-expanded") !== "true"; render(); });
+
+/* ---------- project form: phases and checklist items editor ---------- */
+let PFD = null;
+function pfDraft(p) {
+  const isNew = !p.id, plan = p.phasePlan || (isNew ? defaultPlan() : {});
+  const order = {}; planOf({ phasePlan: plan }).forEach(s => order[s.name] = s.ids.slice());
+  const d0 = derive(p), ids = Object.values(order).flat();
+  const pp = p.phaseProgress ? { ...p.phaseProgress } : Object.fromEntries(ids.map((x, i) => [x, i < ids.indexOf(d0.phase) ? 100 : 0]));
+  const pw = {}, sw = {};
+  ids.forEach(id => pw[id] = wPhase(p, id)); JOURNEY.forEach(s => sw[s.name] = wStage(p, s.name));
+  return { order, names: { ...(plan.names || {}) }, items: JSON.parse(JSON.stringify(plan.items || {})), pp, na: new Set(p.phasesNA || []), pw, sw, open: new Set(), seq: Date.now() % 100000 };
+}
+function renderPhForm() {
+  const box = document.getElementById("phform"); if (!box || !PFD) return;
+  const F = PFD, num = (attr, key, val, label, extra = "") => `<input type="number" min="0" max="100" step="1" ${attr}="${esc(key)}" value="${val}" aria-label="${esc(label)}" ${extra}>`;
+  box.innerHTML = JOURNEY.map(st => { const ids = F.order[st.name] || [];
+    return `<div class="pfs"><div class="phfh"><span>${esc(st.name)}</span><label class="small fwl">Stage weight ${num("data-sw", st.name, F.sw[st.name], st.name + " weight in overall progress")}</label><span class="small muted fwt" data-swt="${esc(st.name)}"></span></div>
+    ${ids.map((id, k) => { const its = F.items[id] || [], na = F.na.has(id), open = F.open.has(id), nm = F.names[id] || id, v = its.length ? Math.round(wAvg(its.map(it => ({ w: +it.w || 0, v: +F.pp[id + "/" + it.id] || 0 })))) : (+F.pp[id] || 0);
+      return `<div class="pfr ${na ? "na" : ""}">
+        <button type="button" class="phfold" data-a="pf-open" data-ph="${esc(id)}" aria-expanded="${open}" aria-label="Show checklist items for ${esc(nm)}">${open ? "▾" : "▸"}</button>
+        <input class="pfname" data-pn="${esc(id)}" value="${esc(nm)}" aria-label="Phase name">
+        ${ids.length > 1 ? `<label class="fwbox">wt ${num("data-pw", id, F.pw[id] ?? 5, nm + " weight", 'class="fw"')}</label>` : `<span></span>`}
+        ${its.length ? `<div class="bar" style="height:8px"><i style="width:${v}%"></i></div><span class="pfv">${v}%<small>from items</small></span>`
+          : `<input type="range" min="0" max="100" step="5" value="${v}" data-pfr="${esc(id)}" aria-label="${esc(nm)} progress"><input type="number" min="0" max="100" value="${v}" data-pfn="${esc(id)}" aria-label="${esc(nm)} percent">`}
+        <label class="small"><input type="checkbox" data-pfa="${esc(id)}" ${na ? "" : "checked"}> Applies</label>
+        <span class="pfctl"><button type="button" class="btn sm" data-a="pf-mv" data-ph="${esc(id)}" data-d="-1" ${k === 0 ? "disabled" : ""} aria-label="Move ${esc(nm)} up">↑</button><button type="button" class="btn sm" data-a="pf-mv" data-ph="${esc(id)}" data-d="1" ${k === ids.length - 1 ? "disabled" : ""} aria-label="Move ${esc(nm)} down">↓</button><button type="button" class="btn sm" data-a="pf-rm" data-ph="${esc(id)}" aria-label="Remove ${esc(nm)}">✕</button></span>
+      </div>
+      ${open ? `<div class="pfitems">${its.map(it => { const iv = +F.pp[id + "/" + it.id] || 0;
+        return `<div class="pfit"><input type="checkbox" data-pic="${esc(id + "/" + it.id)}" ${iv >= 100 ? "checked" : ""} aria-label="${esc(it.name)} done"><input class="pfname" data-pin="${esc(id + "/" + it.id)}" value="${esc(it.name)}" aria-label="Item name"><label class="fwbox">wt ${num("data-piw", id + "/" + it.id, +it.w || 0, it.name + " weight", 'class="fw"')}</label>
+          <input type="range" min="0" max="100" step="5" value="${iv}" data-pir="${esc(id + "/" + it.id)}" aria-label="${esc(it.name)} progress"><b>${iv}%</b><button type="button" class="btn sm" data-a="pf-irm" data-ph="${esc(id)}" data-it="${esc(it.id)}" aria-label="Remove ${esc(it.name)}">✕</button></div>`; }).join("")}
+        <div class="row" style="gap:8px;padding:4px 0"><button type="button" class="btn sm" data-a="pf-iadd" data-ph="${esc(id)}">+ Add item</button>${!its.length && DEFAULT_ITEMS[id] ? `<button type="button" class="btn sm" data-a="pf-istd" data-ph="${esc(id)}">Add standard items</button>` : ""}
+          <span class="small muted">${its.length ? `Items total ${its.reduce((a, x) => a + (+x.w || 0), 0)}${its.reduce((a, x) => a + (+x.w || 0), 0) === 100 ? "" : " (scaled to 100)"} · the phase % is worked out from its items` : "No items: this phase uses its own slider."}</span></div></div>` : ""}`; }).join("")}
+    <div style="padding:4px 0 10px"><button type="button" class="btn sm" data-a="pf-add" data-st="${esc(st.name)}">+ Add phase to ${esc(st.name)}</button></div></div>`; }).join("");
+  weightTotals();
+}
+function readPhForm() {
+  const F = PFD, f = document.getElementById("phform"); if (!F || !f) return;
+  f.querySelectorAll("[data-pn]").forEach(e => { const id = e.dataset.pn, v = e.value.trim(); if (v && v !== id) F.names[id] = v; else delete F.names[id]; });
+  f.querySelectorAll("[data-pw]").forEach(e => F.pw[e.dataset.pw] = Math.max(0, +e.value || 0));
+  f.querySelectorAll("[data-sw]").forEach(e => F.sw[e.dataset.sw] = Math.max(0, +e.value || 0));
+  f.querySelectorAll("[data-pfn]").forEach(e => F.pp[e.dataset.pfn] = Math.max(0, Math.min(100, +e.value || 0)));
+  f.querySelectorAll("[data-pfa]").forEach(e => { if (e.checked) F.na.delete(e.dataset.pfa); else F.na.add(e.dataset.pfa); });
+  f.querySelectorAll("[data-pin]").forEach(e => { const [ph, iid] = e.dataset.pin.split("/"); const it = (F.items[ph] || []).find(x => x.id === iid); if (it) it.name = e.value.trim() || it.name; });
+  f.querySelectorAll("[data-piw]").forEach(e => { const [ph, iid] = e.dataset.piw.split("/"); const it = (F.items[ph] || []).find(x => x.id === iid); if (it) it.w = Math.max(0, +e.value || 0); });
+  f.querySelectorAll("[data-pir]").forEach(e => F.pp[e.dataset.pir] = Math.max(0, Math.min(100, +e.value || 0)));
+}
+function pfOut() {
+  const F = PFD, ids = Object.values(F.order).flat();
+  const stdOrder = JOURNEY.every(s => JSON.stringify(F.order[s.name]) === JSON.stringify(s.phases));
+  const items = {}; ids.forEach(id => { if ((F.items[id] || []).length) items[id] = F.items[id]; });
+  const names = {}; ids.forEach(id => { if (F.names[id]) names[id] = F.names[id]; });
+  const plan = (!stdOrder || Object.keys(items).length || Object.keys(names).length) ? { ...(stdOrder ? {} : { order: F.order }), ...(Object.keys(names).length ? { names } : {}), ...(Object.keys(items).length ? { items } : {}) } : null;
+  const pp = {}; ids.forEach(id => { (F.items[id] || []).forEach(it => pp[id + "/" + it.id] = +F.pp[id + "/" + it.id] || 0); pp[id] = (F.items[id] || []).length ? Math.round(wAvg(F.items[id].map(it => ({ w: +it.w || 0, v: +F.pp[id + "/" + it.id] || 0 })))) : (+F.pp[id] || 0); });
+  const custom = ids.some(id => F.pw[id] !== PHASE_W[id]) || JOURNEY.some(s => F.sw[s.name] !== STAGE_W[s.name]);
+  const weights = custom ? { phases: Object.fromEntries(ids.map(id => [id, F.pw[id] ?? 5])), stages: { ...F.sw } } : null;
+  return { plan, pp, na: ids.filter(id => F.na.has(id)), weights };
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest && e.target.closest("#phform [data-a]"); if (!b || !PFD) return;
+  const a = b.dataset.a, F = PFD, ph = b.dataset.ph; if (!/^pf-/.test(a)) return;
+  e.preventDefault(); e.stopPropagation(); readPhForm();
+  const stOf = id => Object.keys(F.order).find(k => F.order[k].includes(id));
+  if (a === "pf-open") { F.open.has(ph) ? F.open.delete(ph) : F.open.add(ph); }
+  else if (a === "pf-mv") { const l = F.order[stOf(ph)], i = l.indexOf(ph), j = i + +b.dataset.d; if (j >= 0 && j < l.length) [l[i], l[j]] = [l[j], l[i]]; }
+  else if (a === "pf-rm") { const nm = F.names[ph] || ph; if (!confirm(`Remove the phase "${nm}" from this project? Its progress and items are removed too. Untick "Applies" instead if you only want to leave it out for now.`)) return;
+    const l = F.order[stOf(ph)]; l.splice(l.indexOf(ph), 1); delete F.items[ph]; delete F.names[ph]; F.na.delete(ph); }
+  else if (a === "pf-add") { const id = "x" + (F.seq++).toString(36) + Math.random().toString(36).slice(2, 5); F.order[b.dataset.st].push(id); F.names[id] = "New phase"; F.pw[id] = 5; F.pp[id] = 0; F.open.add(id);
+    setTimeout(() => { const inp = document.querySelector(`#phform [data-pn="${id}"]`); if (inp) { inp.focus(); inp.select(); } }, 0); }
+  else if (a === "pf-iadd" || a === "pf-istd") { const l = F.items[ph] = F.items[ph] || [], start = +F.pp[ph] || 0;
+    const add = a === "pf-istd" ? standardItems(ph).map(x => ({ ...x, id: "i" + (F.seq++).toString(36) })) : [{ id: "i" + (F.seq++).toString(36), name: "New item", w: l.length ? Math.round(l.reduce((s, x) => s + (+x.w || 0), 0) / l.length) : 100 }];
+    if (!l.length) add.forEach(x => F.pp[ph + "/" + x.id] = start); // first items start at the phase's current %, so progress doesn't jump
+    l.push(...add); F.open.add(ph);
+    if (a === "pf-iadd") setTimeout(() => { const all = document.querySelectorAll(`#phform [data-pin^="${ph}/"]`); const inp = all[all.length - 1]; if (inp) { inp.focus(); inp.select(); } }, 0); }
+  else if (a === "pf-irm") { const l = F.items[ph] || [], k = l.findIndex(x => x.id === b.dataset.it); if (k >= 0) { delete F.pp[ph + "/" + l[k].id]; l.splice(k, 1); } if (!l.length) delete F.items[ph]; }
+  renderPhForm();
+}, true);
+document.addEventListener("input", e => {
+  const t = e.target; if (!t.closest || !t.closest("#phform") || !PFD) return;
+  if (t.dataset.pfr != null) { const n = document.querySelector(`#phform [data-pfn="${CSS.escape(t.dataset.pfr)}"]`); if (n) n.value = t.value; }
+  if (t.dataset.pfn != null) { const r = document.querySelector(`#phform [data-pfr="${CSS.escape(t.dataset.pfn)}"]`); if (r) r.value = t.value; }
+  if (t.dataset.pir != null) { const b = t.nextElementSibling; if (b) b.textContent = t.value + "%"; const c = t.parentElement.querySelector("[data-pic]"); if (c) c.checked = +t.value >= 100; }
+  if (t.dataset.pir != null || t.dataset.piw != null) { readPhForm(); const ph = (t.dataset.pir || t.dataset.piw).split("/")[0], l = PFD.items[ph] || [];
+    const v = Math.round(wAvg(l.map(it => ({ w: +it.w || 0, v: +PFD.pp[ph + "/" + it.id] || 0 })))), row = [...document.querySelectorAll("#phform [data-pn]")].find(x => x.dataset.pn === ph);
+    if (row) { const r = row.closest(".pfr"); const bar = r.querySelector(".bar i"), pv = r.querySelector(".pfv"); if (bar) bar.style.width = v + "%"; if (pv) pv.firstChild.textContent = v + "%"; } }
+});
+document.addEventListener("change", e => { const t = e.target; if (!t.closest || !t.closest("#phform") || !PFD) return;
+  if (t.dataset.pic != null) { const r = t.parentElement.querySelector("[data-pir]"); if (r) { r.value = t.checked ? 100 : 0; r.dispatchEvent(new Event("input", { bubbles: true })); } }
+  if (t.dataset.pfa != null) { readPhForm(); t.closest(".pfr").classList.toggle("na", !t.checked); } });

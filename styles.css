@@ -582,3 +582,34 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; } /* phones must 
 .phform .r > span:first-child { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .phform .r.na input.fw { opacity: .4; }
 .phform .fwbox { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); font-weight: 500; }
+
+/* checklist items in Project Progress */
+.phr.phi { display: grid; grid-template-columns: minmax(130px, 1fr) 2fr 48px; gap: 10px; align-items: center; }
+.phfold { all: unset; cursor: pointer; font-weight: 600; font-size: 13px; }
+.phfold:focus-visible { outline: 2px solid var(--brand); border-radius: 4px; }
+.itl { margin: 2px 0 8px 14px; padding-left: 10px; border-left: 3px solid var(--accent-soft); display: flex; flex-direction: column; gap: 4px; }
+.itr { display: grid; grid-template-columns: 18px minmax(120px, 1fr) 1.4fr 44px; gap: 8px; align-items: center; font-size: 12.5px; }
+.itr input[type=checkbox] { accent-color: var(--brand); width: 15px; height: 15px; }
+.itr.done label { color: var(--muted); }
+.itr b, .phr.phi b { font: 600 12px var(--mono); text-align: right; }
+
+/* project form: phases and items editor */
+.pfs { margin-bottom: 6px; }
+.pfr { display: grid; grid-template-columns: 22px minmax(150px, 210px) 74px 1fr 70px 90px auto; gap: 8px; align-items: center; padding: 5px 0; border-bottom: 1px dashed var(--line); font-size: 13.5px; }
+.pfr.na { opacity: .5; }
+.pfr .pfname, .pfit .pfname { border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; background: var(--paper); color: var(--ink); width: 100%; box-sizing: border-box; min-width: 0; }
+.pfr .pfname { font-weight: 600; }
+.pfr input[type=number]:not(.fw) { width: 64px; }
+.pfr .pfv { font: 600 13px var(--mono); text-align: right; } .pfr .pfv small { display: block; font: 500 10px var(--sans, inherit); color: var(--brand); }
+.pfctl { display: flex; gap: 4px; } .pfctl .btn { padding: 3px 8px; }
+.pfitems { margin: 2px 0 8px 30px; padding-left: 10px; border-left: 3px solid var(--accent-soft); }
+.pfit { display: grid; grid-template-columns: 18px minmax(160px, 1fr) 74px 1.2fr 44px auto; gap: 8px; align-items: center; padding: 3px 0; font-size: 13px; }
+.pfit input[type=checkbox] { accent-color: var(--brand); }
+.pfit b { font: 600 12px var(--mono); text-align: right; }
+
+/* client: checklist items under the current phase */
+.citems { list-style: none; margin: 2px 0 8px 6px; padding: 0 0 0 10px; border-left: 3px solid var(--accent-soft); font-size: 12.5px; }
+.citems li { display: grid; grid-template-columns: 18px 1fr auto; gap: 6px; padding: 2px 0; color: var(--muted); }
+.citems li.done { color: var(--ink); } .citems li.cur { color: var(--ink); font-weight: 600; }
+.citems li b { font: 600 11px var(--mono); color: var(--muted); }
+.phs > .phr.phi, .phs > .itl { grid-column: 1 / -1; }

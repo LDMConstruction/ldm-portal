@@ -14,7 +14,7 @@ function fromProject(r, f) {
   const dc = num(f.design_contract), cc = num(f.construction_contract);
   const pp = r.phase_progress && Object.keys(r.phase_progress).length ? r.phase_progress : null;
   return { id: r.id, name: r.name, client: r.client_name || "", contact: r.contact || "", scope: r.scope || "", location: r.location || "",
-    status: r.status, phase: r.phase || "", progress: r.progress || 0, phaseProgress: pp, phasesNA: r.phases_na || [], phaseWeights: r.phase_weights || null,
+    status: r.status, phase: r.phase || "", progress: r.progress || 0, phaseProgress: pp, phasesNA: r.phases_na || [], phaseWeights: r.phase_weights || null, phasePlan: r.phase_plan || null,
     onboardDate: r.onboard_date || "", startDate: r.start_date || "", mobilizationDate: r.mobilization_date || "", endDate: r.end_date || "",
     lat: r.lat, lng: r.lng, notes: r.notes || "",
     designContract: dc, constructionContract: cc, contract: dc + cc, designCost: num(f.design_cost), estCost: num(f.direct_cost),
@@ -91,10 +91,12 @@ async function write(path, data, del) {
     } else if (col === "projects") {
       if (del) await q(sb.from("projects").delete().eq("id", id));
       else if (IS("owner")) {
-        const prow = { id, ...toProject(data), phase_weights: data.phaseWeights || null };
-        const pr = await sb.from("projects").upsert(prow);
-        if (pr.error && /phase_weights/.test(pr.error.message || "")) { delete prow.phase_weights; await q(sb.from("projects").upsert(prow)); toast("Saved. Custom weights need update-016.sql in Supabase."); } // update-016 not run yet
-        else if (pr.error) throw pr.error;
+        const prow = { id, ...toProject(data), phase_weights: data.phaseWeights || null, phase_plan: data.phasePlan || null };
+        let pr = await sb.from("projects").upsert(prow), missing = [];
+        for (const col of ["phase_plan", "phase_weights"]) // run before update-016 / update-017: save the rest
+          if (pr.error && new RegExp(col).test(pr.error.message || "")) { delete prow[col]; missing.push(col === "phase_plan" ? "update-017" : "update-016"); pr = await sb.from("projects").upsert(prow); }
+        if (pr.error) throw pr.error;
+        if (missing.length) toast(`Saved, but your phase ${missing.includes("update-017") ? "list and items" : "weights"} need ${missing.join(" and ")}.sql in Supabase.`);
         await q(sb.from("project_finance").upsert({ project_id: id, ...toFinance(data) }));
       } else {
         await q(sb.from("projects").update({ phase: data.phase || "", progress: num(data.progress), phase_progress: data.phaseProgress || {}, phases_na: data.phasesNA || [] }).eq("id", id));
@@ -349,7 +351,7 @@ async function saveReport(status) {
   const d = formData("rpf"); const p = S.projects.find(x => x.id === d.project_id) || {};
   const dv = derive(p);
   const body = { project_id: d.project_id, week_start: d.week_start, week_end: d.week_end, manpower: d.manpower, weather: d.weather,
-    activities: d.activities, next_week: d.next_week, issues: d.issues, progress_snapshot: dv.progress, phase_snapshot: dv.phase || "", status,
+    activities: d.activities, next_week: d.next_week, issues: d.issues, progress_snapshot: dv.progress, phase_snapshot: phaseName(p, dv.phase) || "", status,
     stage_progress_snapshot: currentStage(p).pct };
   const send = b => RDRAFT.id ? sb.from("reports").update(b).eq("id", RDRAFT.id).select().single() : sb.from("reports").insert(b).select().single();
   let res = await send(body);
@@ -426,7 +428,9 @@ function vHome() {
           <h3 class="sec" style="border:none;padding:0">Your project journey</h3>
           ${journeyTracker(p)}
           <div class="jnow"><div class="row" style="justify-content:space-between"><b>${esc(cs.name)}</b><span class="small">${cs.pct}% done</span></div><span class="small muted">${esc(cs.desc || "")}</span>
-            ${cs.ph.length > 1 ? `<div class="phs">${cs.ph.map(ph => { const v = phaseVal(p, ph); return `<div class="phr ${v >= 100 ? "done" : ph === d.phase ? "cur" : ""}"><span>${esc(ph)}</span><div class="bar" style="height:8px"><i style="width:${v}%;background:${v >= 100 ? "var(--ink)" : "var(--brand)"}"></i></div><b>${v}%</b></div>`; }).join("")}</div>` : ""}</div>`; })()}
+            ${cs.ph.length > 1 || cs.ph.some(ph => itemsOf(p, ph).length) ? `<div class="phs">${cs.ph.map(ph => { const v = phaseVal(p, ph), its = itemsOf(p, ph);
+              return `<div class="phr ${v >= 100 ? "done" : ph === d.phase ? "cur" : ""}"><span>${esc(phaseName(p, ph))}</span><div class="bar" style="height:8px"><i style="width:${v}%;background:${v >= 100 ? "var(--ink)" : "var(--brand)"}"></i></div><b>${v}%</b></div>
+              ${its.length && (ph === d.phase || (v > 0 && v < 100)) ? `<ul class="citems">${its.map(it => { const iv = itemPct(p, ph, it); return `<li class="${iv >= 100 ? "done" : iv > 0 ? "cur" : ""}"><span>${iv >= 100 ? "✓" : iv > 0 ? "◐" : "○"}</span>${esc(it.name)}<b>${iv >= 100 ? "Done" : iv > 0 ? iv + "%" : ""}</b></li>`; }).join("")}</ul>` : ""}`; }).join("")}</div>` : ""}</div>`; })()}
           <div class="dmeta">${mob ? `<span>Site mobilization <b>${fmtD(p.mobilizationDate)}</b></span>` : p.startDate ? `<span>Started <b>${fmtD(p.startDate)}</b></span>` : ""}<span>Target completion <b>${p.endDate ? fmtD(p.endDate) : "to be confirmed"}</b></span></div>
           ${latest ? `<div class="answer"><b style="font-size:15px">Latest report:</b> ${weekRange(latest)} <a href="#" data-a="open-report" data-id="${latest.id}">Read report</a></div>` : ""}
         </div>
