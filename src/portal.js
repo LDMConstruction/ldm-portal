@@ -260,14 +260,14 @@ function vReports() {
   const groups = IS("owner") ? [["submitted", "Waiting for your approval"], ["returned", "Returned to employee"], ["draft", "Drafts"], ["approved", "Approved"]]
     : IS("employee") ? [["returned", "Returned to you for changes"], ["draft", "Drafts"], ["submitted", "Waiting for approval"], ["approved", "Approved"]] : [["approved", "Weekly progress reports"]];
   const row = r => `<tr class="click" data-a="open-report" data-id="${r.id}"><td><b>${esc(projName(r.project_id))}</b><div class="small muted">${weekRange(r)}</div></td>
-    <td class="small">${esc(nameOf(r.created_by))}</td><td>${rchip(r.status)}</td><td class="num small">${IS("client") ? (r.stage_progress_snapshot != null ? `${esc(stageOfPhase(r.phase_snapshot) || "")} ${r.stage_progress_snapshot}%` : esc(stageOfPhase(r.phase_snapshot) || "–")) : r.progress_snapshot != null ? r.progress_snapshot + "%" : "–"}</td></tr>`;
+    <td class="small">${esc(nameOf(r.created_by))}</td><td>${rchip(r.status)}</td><td class="num small">${!IS("owner") ? (r.stage_progress_snapshot != null ? `${esc(stageOfPhase(r.phase_snapshot) || "")} ${r.stage_progress_snapshot}%` : esc(stageOfPhase(r.phase_snapshot) || "–")) : r.progress_snapshot != null ? r.progress_snapshot + "%" : "–"}</td></tr>`;
   const canWrite = !IS("client") && S.projects.some(p => p.status !== "Proposal");
   return `
   <div class="head"><div><h1>${IS("client") ? "Progress reports" : "Weekly reports"}</h1><p class="sub">${IS("client") ? "Weekly updates from the LDM site team, with photos." : IS("owner") ? "Reports reach clients only after you approve them." : "Fill in the week's details and photos, then submit for approval."}</p></div>
   <div class="row"><select id="rf" data-local="reportFilter" aria-label="Project"><option value="">All projects</option>${S.projects.map(p => `<option value="${p.id}" ${p.id === S.reportFilter ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
   ${canWrite ? `<button class="btn primary" data-a="new-report">New weekly report</button>` : ""}</div></div>
   ${groups.map(([st, title]) => { const g = list.filter(r => r.status === st); if (!g.length && st !== groups[0][0]) return "";
-    return `<div class="card scroll"><h2>${title} (${g.length})</h2>${g.length ? `<table><thead><tr><th>Project and week</th><th>Prepared by</th><th>Status</th><th class="num">${IS("client") ? "Stage progress" : "Progress"}</th></tr></thead><tbody>${g.map(row).join("")}</tbody></table>` : `<div class="empty">${IS("client") ? "No reports yet. They appear here once LDM approves them." : "Nothing here."}</div>`}</div>`; }).join("")}`;
+    return `<div class="card scroll"><h2>${title} (${g.length})</h2>${g.length ? `<table><thead><tr><th>Project and week</th><th>Prepared by</th><th>Status</th><th class="num">${!IS("owner") ? "Stage progress" : "Progress"}</th></tr></thead><tbody>${g.map(row).join("")}</tbody></table>` : `<div class="empty">${IS("client") ? "No reports yet. They appear here once LDM approves them." : "Nothing here."}</div>`}</div>`; }).join("")}`;
 }
 
 async function loadPhotos(rid, force) {

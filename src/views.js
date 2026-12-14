@@ -193,7 +193,8 @@ function progressPanel() {
     return `<div class="prog">
       <div class="pn"><b data-a="edit" data-id="${p.id}">${esc(p.name)}</b><span class="small muted">${esc(p.scope || p.client || "")}</span>
         <div class="row" style="gap:6px;margin-top:6px">${chip(p.status)}<span class="small">Now in <b>${esc(d.phase || "not set")}</b></span></div>
-        <div class="ovr"><b>${d.progress}%</b><span class="small muted">overall</span></div><div class="bar" style="height:8px"><i style="width:${d.progress}%"></i></div>
+        ${ROLE === "owner" ? `<div class="ovr"><b>${d.progress}%</b><span class="small muted">overall</span></div><div class="bar" style="height:8px"><i style="width:${d.progress}%"></i></div>`
+          : (() => { const cs = currentStage(p); return `<div class="ovr"><b>${cs.pct}%</b><span class="small muted">${esc(cs.name || "Current stage")} progress</span></div><div class="bar" style="height:8px"><i style="width:${cs.pct}%"></i></div>`; })()}
         ${ROLE !== "owner" ? "" : `<dl class="money"><dt>Design contract</dt><dd>${f.designC ? peso(f.designC) : "–"}</dd><dt>Design cost${f.designBudget ? "" : " (actual)"}</dt><dd>${f.designBasis ? peso(f.designBasis) : "–"}</dd><dt>Construction contract</dt><dd>${f.constrC ? peso(f.constrC) : "–"}</dd><dt>Direct cost</dt><dd>${f.est ? peso(f.est) : "–"}</dd><dt><b>Total contract</b></dt><dd><b>${f.contract ? peso(f.contract) : "–"}</b></dd><dt>Protected profit</dt><dd class="${f.ok ? (f.profit < 0 ? "neg" : "pos") : ""}">${f.ok ? peso(f.profit) : `<span class="small muted">set direct cost</span>`}</dd><dt>Running budget</dt><dd class="${f.running < 0 ? "neg" : ""}">${f.est ? peso(f.running) : "–"}</dd><dt>Budget at hand</dt><dd class="${f.collected - f.actual - f.designActual < 0 ? "neg" : ""}">${f.collected || f.actual || f.designActual ? peso(f.collected - f.actual - f.designActual) : "–"}</dd><dt><b>Actual profit</b></dt><dd class="${p.status === "Completed" && f.contract ? (f.actualProfit < 0 ? "neg" : "pos") : "muted"}">${p.status === "Completed" && f.contract ? `<b>${peso(f.actualProfit)}</b>` : `<span class="small">at completion</span>`}</dd></dl>`}
         <div class="meta">${mob ? `<span><b style="color:var(--ink)">Mobilizes</b> ${fmtD(p.mobilizationDate)}</span>` : p.startDate ? `<span>Started ${fmtD(p.startDate)}</span>` : ""}<span class="${isLate(p) ? "neg" : ""}">Target ${p.endDate ? fmtD(p.endDate) : "not set"}</span></div>
       </div>
@@ -682,7 +683,7 @@ document.addEventListener("change", async e => {
   if (t.dataset.php) { const [pid, ph] = t.dataset.php.split("|"); const p = S.projects.find(x => x.id === pid); if (!p) return;
     const d0 = derive(p); const pp = p.phaseProgress ? { ...p.phaseProgress } : Object.fromEntries(PHASES.map((x, i) => [x, i < PHASES.indexOf(d0.phase) ? 100 : 0]));
     pp[ph] = +t.value; const d = { ...p, phaseProgress: pp, updatedAt: new Date().toISOString() }; delete d.id; Object.assign(d, derive(d));
-    if (await write("projects/" + pid, d)) toast(`${ph} set to ${t.value}%. ${p.name} is ${d.progress}% overall.`); return; }
+    if (await write("projects/" + pid, d)) toast(ROLE === "owner" ? `${ph} set to ${t.value}%. ${p.name} is ${d.progress}% overall.` : (() => { const cs = currentStage(S.projects.find(x => x.id === pid) || p); return `${ph} set to ${t.value}%. ${cs.name} is ${cs.pct}% done.`; })()); return; }
   if (t.dataset.set) { const v = Math.max(t.dataset.set === "releaseMonths" ? 0 : 1, +t.value || 0); if (v !== +S.settings[t.dataset.set]) { S.settings = { ...S.settings, [t.dataset.set]: v }; render(); await write("settings/main", S.settings); } }
 });
 
