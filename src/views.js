@@ -85,10 +85,12 @@ function fin(p) {
   const spent = actual + designActual, runConstr = est - spent, runDesign = 0;
   let running = est - spent, actualProfit = profit + running, receivable = contract - collected;
   const cp = p.contractType === "cost_plus", k = (+p.feePct || 0) / 100;
-  const noFeeC = cp ? S.costs.filter(c => c.projectId === p.id && c.stage !== "Design" && NO_FEE_CATS.includes(c.category)).reduce((a, c) => a + c.amount, 0) : 0, fee = (actual - noFeeC) * k;
+  const cpAll = cp && !designC; // cost plus without a design contract: every logged cost is a direct cost
+  const noFeeC = cp ? S.costs.filter(c => c.projectId === p.id && (cpAll || c.stage !== "Design") && NO_FEE_CATS.includes(c.category)).reduce((a, c) => a + c.amount, 0) : 0;
+  const cpActual = cpAll ? spent : actual, fee = (cpActual - noFeeC) * k;
   if (cp) { // cost plus: client pays every direct cost plus the PM fee, so the fee is the construction profit
     const r2 = v => Math.round(v * 100) / 100, cpPlan = r2(est * (1 + k)), cpContract = r2(designC + cpPlan);
-    actualProfit = r2(designC + actual + fee - spent); receivable = r2(designC + actual + fee - collected);
+    actualProfit = r2(designC + cpActual + fee - spent); receivable = r2(designC + cpActual + fee - collected);
     return { contract: cpContract, designC, constrC: cpPlan, est, actual, designActual, designBudget, designBasis, designProfit, constrProfit: est * k, spent, ok: est > 0, runConstr: est - spent, runDesign, running, actualProfit, collected, collectedD, collectedC, projCost, profit: r2(cpContract - est), margin: cpContract ? (cpContract - est) / cpContract : null, receivable, costPlus: true, feePct: +p.feePct || 0, fee: r2(fee) };
   }
   return { contract, designC, constrC, est, actual, designActual, designBudget, designBasis, designProfit, constrProfit, spent, ok, runConstr, runDesign, running, actualProfit, collected, collectedD, collectedC, projCost, profit, margin: contract ? profit / contract : null, receivable };

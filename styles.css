@@ -565,3 +565,4 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; } /* phones must 
 .pgwrap { flex-shrink: 0; }
 .pages { transform-origin: top left; }
 .pdf-busy { position: fixed; inset: 0; z-index: 9999; background: rgba(255, 255, 255, .92); display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 16px; color: #111; }
+.lg-warn { border-left: 4px solid var(--warn); margin-bottom: 16px; } .lg-warn p { margin: 4px 0; font-size: 13px; }

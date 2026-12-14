@@ -30,6 +30,12 @@ function vLedger() {
   <div class="head no-print"><div><h1>${owner ? "Cost plus ledger" : "Project costs"}</h1><p class="small muted" style="margin:4px 0 0">Every construction cost on this project, plus the ${L.feePct}% project management fee. Permit fees are passed through at cost, with no PM fee.</p></div>
     <div class="row">${list.length > 1 ? `<select id="lg-pid" aria-label="Project">${list.map(x => `<option value="${x.project_id}" ${x.project_id === S.ledgerPid ? "selected" : ""}>${esc(projName(x.project_id))}</option>`).join("")}</select>` : ""}
     <button class="btn primary" data-a="print">Download statement</button></div></div>
+  ${owner ? (() => { const warn = [];
+      if (!L.feePct) warn.push(`This project's PM fee is <b>0%</b>, so no fee is computed. Set the fee % when you edit the project in <a href="#phases">Projects &amp; Phases</a>.`);
+      else if (L.total && !L.base) warn.push(`Every cost logged so far is a permit fee, which carries no PM fee.`);
+      const f = typeof fin === "function" && L.p.id ? fin(L.p) : null, hidden = f && f.designC ? S.costs.filter(c => c.projectId === L.p.id && c.stage === "Design") : [];
+      if (hidden.length) warn.push(`${hidden.length} Design stage cost${hidden.length === 1 ? "" : "s"} (${peso(hidden.reduce((a, c) => a + c.amount, 0))}) ${hidden.length === 1 ? "isn't" : "aren't"} included here because this project has a separate design contract. If ${hidden.length === 1 ? "it is a construction cost, edit it" : "they are construction costs, edit them"} in Monthly Costs and set the stage to Construction.`);
+      return warn.length ? `<div class="card no-print lg-warn">${warn.map(w => `<p>${w}</p>`).join("")}</div>` : ""; })() : ""}
   <div class="lg-print"><img src="logo.png" alt="LDM Construction"><div><b>STATEMENT OF PROJECT COSTS</b><span>${esc(L.p.name)}${L.p.client ? " · " + esc(L.p.client) : ""}</span><span>As of ${fmtD(ymd(new Date()))}</span></div></div>
   <div class="grid-tiles lg-tiles">
     ${tile("Direct cost to date", L.total, `${L.costs.length} item${L.costs.length === 1 ? "" : "s"}`)}
