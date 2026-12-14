@@ -430,7 +430,7 @@ function vHome() {
           <div class="jnow"><div class="row" style="justify-content:space-between"><b>${esc(cs.name)}</b><span class="small">${cs.pct}% done</span></div><span class="small muted">${esc(cs.desc || "")}</span>
             ${cs.ph.length > 1 || cs.ph.some(ph => itemsOf(p, ph).length) ? `<div class="phs">${cs.ph.map(ph => { const v = phaseVal(p, ph), its = itemsOf(p, ph);
               return `<div class="phr ${v >= 100 ? "done" : ph === d.phase ? "cur" : ""}"><span>${esc(phaseName(p, ph))}</span><div class="bar" style="height:8px"><i style="width:${v}%;background:${v >= 100 ? "var(--ink)" : "var(--brand)"}"></i></div><b>${v}%</b></div>
-              ${its.length && (ph === d.phase || (v > 0 && v < 100)) ? `<ul class="citems">${its.map(it => { const iv = itemPct(p, ph, it); return `<li class="${iv >= 100 ? "done" : iv > 0 ? "cur" : ""}"><span>${iv >= 100 ? "✓" : iv > 0 ? "◐" : "○"}</span>${esc(it.name)}<b>${iv >= 100 ? "Done" : iv > 0 ? iv + "%" : ""}</b></li>`; }).join("")}</ul>` : ""}`; }).join("")}</div>` : ""}</div>`; })()}
+              ${its.length && (ph === d.phase || (v > 0 && v < 100)) ? `<ul class="citems">${its.map(it => { const iv = itemPct(p, ph, it); return `<li class="${iv >= 100 ? "done" : iv > 0 ? "cur" : ""}"><span>${iv >= 100 ? "✓" : iv > 0 ? "◐" : "○"}</span>${esc(it.name)}<b>${iv >= 100 ? "Done" : iv > 0 ? "Ongoing" : ""}</b></li>`; }).join("")}</ul>` : ""}`; }).join("")}</div>` : ""}</div>`; })()}
           <div class="dmeta">${mob ? `<span>Site mobilization <b>${fmtD(p.mobilizationDate)}</b></span>` : p.startDate ? `<span>Started <b>${fmtD(p.startDate)}</b></span>` : ""}<span>Target completion <b>${p.endDate ? fmtD(p.endDate) : "to be confirmed"}</b></span></div>
           ${latest ? `<div class="answer"><b style="font-size:15px">Latest report:</b> ${weekRange(latest)} <a href="#" data-a="open-report" data-id="${latest.id}">Read report</a></div>` : ""}
         </div>
@@ -533,7 +533,7 @@ document.addEventListener("change", e => {
 const NAV = {
   owner: [["overview", "Dashboard"],
     ["#", "Sales"], ["proposals", "Proposals"], ["clients", "Clients"], ["capacity", "Capacity by Quarter"],
-    ["#", "Projects"], ["phases", "Projects & Phases"], ["progress", "Project Progress"], ["reports", "Weekly Reports"],
+    ["#", "Projects"], ["phases", "Projects & Phases"], ["progress", "Project Progress"], ["reports", "Weekly Reports"], ["clientview", "View as Client"],
     ["#", "Costs"], ["costs", "Monthly Costs"], ["petty", "Petty Cash"], ["ledger", "Cost Plus Ledger"],
     ["#", "Billing & Finance"], ["billing", "Billing & Payments"], ["collections", "Collections"], ["profit", "Profit"],
     ["#", "Settings"], ["team", "Team & Access"]],

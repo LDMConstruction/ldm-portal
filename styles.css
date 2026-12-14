@@ -613,3 +613,9 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; } /* phones must 
 .citems li.done { color: var(--ink); } .citems li.cur { color: var(--ink); font-weight: 600; }
 .citems li b { font: 600 11px var(--mono); color: var(--muted); }
 .phs > .phr.phi, .phs > .itl { grid-column: 1 / -1; }
+
+/* owner: view as client bar */
+.pvbar { position: sticky; top: 0; z-index: 30; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 10px 14px; margin-bottom: 14px; border-radius: 8px; background: var(--brand); color: #fff; font-size: 14px; }
+.pvbar select { padding: 5px 8px; border-radius: 6px; border: 0; font: inherit; max-width: 240px; background: #fff; color: var(--ink); }
+.pvbar .small { flex: 1 1 260px; opacity: .92; }
+.pvbar .btn { background: #fff; color: var(--ink); border-color: #fff; }

@@ -617,7 +617,7 @@ function projectForm(p) {
   </form>
   ${p.id ? `<p class="small muted">Actual cost logged: design ${peso(stageCost(p.id, "Design"))}, construction ${peso(stageCost(p.id, "Construction"))}, across ${S.costs.filter(c => c.projectId === p.id).length} entries.</p>` : ""}
   <div class="row end"><div class="row">${p.id ? `<button class="btn danger" data-a="del-project" data-id="${p.id}">Delete project</button><button class="btn" data-a="cost-for" data-id="${p.id}">Log a cost for this project</button>` : ""}</div>
-  <div class="row"><button class="btn" data-a="close">Cancel</button><button class="btn primary" data-a="save-project" data-id="${p.id || ""}">Save</button></div></div>`);
+  <div class="row">${p.id && typeof pvEnter === "function" ? `<button class="btn" data-a="pv-enter" data-id="${p.id}" style="margin-right:auto">View as client</button>` : ""}<button class="btn" data-a="close">Cancel</button><button class="btn primary" data-a="save-project" data-id="${p.id || ""}">Save</button></div></div>`);
   updateCalc(); renderPhForm();
 }
 function updateCalc() {
