@@ -119,12 +119,25 @@ const nameOf = id => (id && S.names[id]) || "—";
 function memberIds(pid, role) { return S.members.filter(m => m.project_id === pid).map(m => m.user_id).filter(uid => !role || (S.profiles.find(p => p.id === uid) || {}).role === role); }
 
 /* ---------- employee: running cost and petty cash ---------- */
+/* Petty cash settles out of pocket expenses first: whatever petty cash the employee holds pays back their
+   unreimbursed out of pocket items, oldest first. Only the part not covered is still owed to them. */
 function pettyTotals(empId) {
   const mine = c => !empId || c.createdBy === empId;
   const rec = S.petty.filter(p => !empId || p.employeeId === empId).reduce((a, p) => a + p.amount, 0);
   const spent = S.costs.filter(c => mine(c) && c.paidFrom === "petty_cash").reduce((a, c) => a + c.amount, 0);
-  const oop = S.costs.filter(c => mine(c) && c.paidFrom === "out_of_pocket" && !c.reimbursed).reduce((a, c) => a + c.amount, 0);
-  return { rec, spent, hand: rec - spent, oop };
+  const items = S.costs.filter(c => mine(c) && c.paidFrom === "out_of_pocket" && !c.reimbursed).sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  const oopTotal = items.reduce((a, c) => a + c.amount, 0);
+  let pool = Math.max(0, rec - spent); const settledBy = {};
+  items.forEach(c => { const s = Math.min(pool, c.amount); settledBy[c.id] = s; pool -= s; });
+  const settled = Object.values(settledBy).reduce((a, v) => a + v, 0);
+  return { rec, spent, hand: rec - spent - settled, oop: oopTotal - settled, oopTotal, settled, settledBy };
+}
+function oopStatus(c, t) {
+  if (c.reimbursed) return ` <span class="chip Ongoing">Reimbursed</span>`;
+  const s = (t.settledBy || {})[c.id] || 0;
+  if (s >= c.amount - 0.005) return ` <span class="chip Ongoing">Settled from petty cash</span>`;
+  if (s > 0) return ` <span class="chip Proposal">${peso(c.amount - s)} still owed</span>`;
+  return ` <span class="chip Proposal">Pending</span>`;
 }
 const PAID = { petty_cash: "Petty cash", out_of_pocket: "Out of pocket", company: "Company", client: "Paid by client" };
 
@@ -146,8 +159,8 @@ function vRunning() {
   <div class="grid-tiles">
     <div class="tile"><span class="k">Petty cash received</span><span class="v">${peso(t.rec)}</span><span class="h">${recv.length} release${recv.length === 1 ? "" : "s"}</span></div>
     <div class="tile"><span class="k">Spent from petty cash</span><span class="v">${peso(t.spent)}</span><span class="h">all projects</span></div>
-    <div class="tile hi"><span class="k">Cash on hand</span><span class="v ${t.hand < 0 ? "neg" : ""}">${peso(t.hand)}</span><span class="h">${t.hand < 0 ? "spent more than received" : "petty cash left"}</span></div>
-    <div class="tile"><span class="k">Out of pocket</span><span class="v">${peso(t.oop)}</span><span class="h">to be reimbursed to you</span></div>
+    <div class="tile hi"><span class="k">Cash on hand</span><span class="v ${t.hand < 0 ? "neg" : ""}">${peso(t.hand)}</span><span class="h">${t.hand < 0 ? "spent more than received" : t.settled ? `after paying back ${peso(t.settled)} out of pocket` : "petty cash left"}</span></div>
+    <div class="tile"><span class="k">Out of pocket owed</span><span class="v">${peso(t.oop)}</span><span class="h">${t.oopTotal ? (t.oop ? `to be reimbursed to you${t.settled ? ` · ${peso(t.settled)} settled from petty cash` : ""}` : `all ${peso(t.oopTotal)} settled from petty cash`) : "nothing owed"}</span></div>
   </div>
   <div class="two">
     <div class="card scroll"><div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><h2>${onlyMine && team ? "My expenses" : "Expenses"} for ${MONTHS[+m.slice(5) - 1]} ${m.slice(0, 4)}</h2>
@@ -156,7 +169,7 @@ function vRunning() {
         <input type="month" id="rm" value="${m}" data-local="runMonth" aria-label="Month"></div></div>
       ${list.length ? `<table><thead><tr><th>Date</th><th>Project</th><th>Category</th><th>Description</th>${team && !S.runMine ? "<th>Logged by</th>" : ""}<th>Paid from</th><th class="num">Amount</th></tr></thead><tbody>
       ${list.map(c => { const canEdit = !c.reimbursed && (!team || c.createdBy === ME.id); return `<tr class="${canEdit ? "click" : ""}" ${canEdit ? `data-a="edit-exp" data-id="${c.id}"` : ""}><td class="small">${fmtD(c.date)}</td><td>${esc(projName(c.projectId))}</td><td class="small">${c.stage === "Design" ? `<span class="chip">Design</span> ` : ""}${esc(c.category)}</td><td class="small">${esc(c.description)}</td>${team && !S.runMine ? `<td class="small">${esc(who(c.createdBy))}</td>` : ""}
-        <td class="small">${PAID[c.paidFrom] || ""}${c.paidFrom === "out_of_pocket" || c.paidFrom === "client" ? (c.reimbursed ? ` <span class="chip Ongoing">Reimbursed</span>` : ` <span class="chip Proposal">Pending</span>`) : ""}</td><td class="num">${peso(c.amount)}</td></tr>`; }).join("")}
+        <td class="small">${PAID[c.paidFrom] || ""}${c.paidFrom === "out_of_pocket" && c.createdBy === ME.id ? oopStatus(c, t) : c.paidFrom === "out_of_pocket" || c.paidFrom === "client" ? (c.reimbursed ? ` <span class="chip Ongoing">Reimbursed</span>` : ` <span class="chip Proposal">Pending</span>`) : ""}</td><td class="num">${peso(c.amount)}</td></tr>`; }).join("")}
       </tbody><tfoot><tr><td colspan="${team && !S.runMine ? 6 : 5}">Total</td><td class="num">${peso(monthTotal)}</td></tr></tfoot></table>` : `<div class="empty">No expenses logged this month.</div>`}
     </div>
     <div style="display:flex;flex-direction:column;gap:16px">
@@ -205,16 +218,17 @@ function pettyForm(e) {
 /* ---------- owner: petty cash and reimbursements ---------- */
 function vPetty() {
   const emps = S.profiles.filter(p => p.role === "employee");
-  const oop = S.costs.filter(c => c.paidFrom === "out_of_pocket" && !c.reimbursed).sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  const tot = {}; const tOf = id => tot[id] || (tot[id] = pettyTotals(id));
+  const oop = S.costs.filter(c => c.paidFrom === "out_of_pocket" && !c.reimbursed).map(c => ({ ...c, owed: c.amount - (tOf(c.createdBy).settledBy[c.id] || 0) })).filter(c => c.owed > 0.005).sort((a, b) => (a.date || "").localeCompare(b.date || ""));
   return `
-  <div class="head"><div><h1>Petty cash</h1><p class="sub">Cash given to each employee, what they spent from it, and out of pocket expenses waiting for reimbursement.</p></div>
+  <div class="head"><div><h1>Petty cash</h1><p class="sub">Cash given to each employee, what they spent from it, and out of pocket expenses still owed. Petty cash an employee holds pays back their out of pocket expenses first.</p></div>
   <button class="btn primary" data-a="new-petty">Give petty cash</button></div>
-  <div class="card scroll"><h2>By employee</h2>${emps.length ? `<table><thead><tr><th>Employee</th><th class="num">Received</th><th class="num">Spent from petty cash</th><th class="num">Cash on hand</th><th class="num">Out of pocket owed</th></tr></thead><tbody>
-    ${emps.map(p => { const t = pettyTotals(p.id); return `<tr><td><b>${esc(p.full_name || p.email)}</b></td><td class="num">${peso(t.rec)}</td><td class="num">${peso(t.spent)}</td><td class="num ${t.hand < 0 ? "neg" : ""}"><b>${peso(t.hand)}</b></td><td class="num">${t.oop ? peso(t.oop) : "–"}</td></tr>`; }).join("")}
+  <div class="card scroll"><h2>By employee</h2>${emps.length ? `<table><thead><tr><th>Employee</th><th class="num">Received</th><th class="num">Spent from petty cash</th><th class="num">Out of pocket settled</th><th class="num">Cash on hand</th><th class="num">Out of pocket owed</th></tr></thead><tbody>
+    ${emps.map(p => { const t = tOf(p.id); return `<tr><td><b>${esc(p.full_name || p.email)}</b></td><td class="num">${peso(t.rec)}</td><td class="num">${peso(t.spent)}</td><td class="num">${t.settled ? peso(t.settled) : "–"}</td><td class="num ${t.hand < 0 ? "neg" : ""}"><b>${peso(t.hand)}</b></td><td class="num">${t.oop ? peso(t.oop) : "–"}</td></tr>`; }).join("")}
   </tbody></table>` : `<div class="empty">No employees yet. Set someone's role to Employee in Team & Access.</div>`}</div>
   <div class="two">
-    <div class="card scroll"><h2>Out of pocket to reimburse (${oop.length})</h2>${oop.length ? `<table><thead><tr><th>Date</th><th>Employee</th><th>Project</th><th>Item</th><th class="num">Amount</th><th></th></tr></thead><tbody>
-      ${oop.map(c => `<tr><td class="small">${fmtD(c.date)}</td><td>${esc(nameOf(c.createdBy))}</td><td class="small">${esc(projName(c.projectId))}</td><td class="small">${esc(c.category)}${c.description ? " · " + esc(c.description) : ""}</td><td class="num">${peso(c.amount)}</td><td><button class="btn sm" data-a="reimb" data-id="${c.id}">Mark reimbursed</button></td></tr>`).join("")}
+    <div class="card scroll"><h2>Out of pocket still owed (${oop.length})</h2>${oop.length ? `<table><thead><tr><th>Date</th><th>Employee</th><th>Project</th><th>Item</th><th class="num">Amount</th><th></th></tr></thead><tbody>
+      ${oop.map(c => `<tr><td class="small">${fmtD(c.date)}</td><td>${esc(nameOf(c.createdBy))}</td><td class="small">${esc(projName(c.projectId))}</td><td class="small">${esc(c.category)}${c.description ? " · " + esc(c.description) : ""}</td><td class="num">${peso(c.owed)}${c.owed < c.amount - 0.005 ? `<div class="small muted">of ${peso(c.amount)}</div>` : ""}</td><td><button class="btn sm" data-a="reimb" data-id="${c.id}">Mark reimbursed</button></td></tr>`).join("")}
     </tbody></table>` : `<div class="empty">Nothing waiting for reimbursement.</div>`}</div>
     <div class="card scroll"><h2>Petty cash given</h2>${S.petty.length ? `<table><thead><tr><th>Date</th><th>Employee</th><th>Note</th><th class="num">Amount</th></tr></thead><tbody>
       ${S.petty.slice(0, 30).map(p => `<tr class="click" data-a="edit-petty" data-id="${p.id}"><td class="small">${fmtD(p.date)}</td><td>${esc(nameOf(p.employeeId))}</td><td class="small">${esc(p.note || (p.projectId ? projName(p.projectId) : ""))}</td><td class="num">${peso(p.amount)}</td></tr>`).join("")}
