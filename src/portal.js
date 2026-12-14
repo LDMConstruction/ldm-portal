@@ -14,7 +14,7 @@ function fromProject(r, f) {
   const dc = num(f.design_contract), cc = num(f.construction_contract);
   const pp = r.phase_progress && Object.keys(r.phase_progress).length ? r.phase_progress : null;
   return { id: r.id, name: r.name, client: r.client_name || "", contact: r.contact || "", scope: r.scope || "", location: r.location || "",
-    status: r.status, phase: r.phase || "", progress: r.progress || 0, phaseProgress: pp, phasesNA: r.phases_na || [],
+    status: r.status, phase: r.phase || "", progress: r.progress || 0, phaseProgress: pp, phasesNA: r.phases_na || [], phaseWeights: r.phase_weights || null,
     onboardDate: r.onboard_date || "", startDate: r.start_date || "", mobilizationDate: r.mobilization_date || "", endDate: r.end_date || "",
     lat: r.lat, lng: r.lng, notes: r.notes || "",
     designContract: dc, constructionContract: cc, contract: dc + cc, designCost: num(f.design_cost), estCost: num(f.direct_cost),
@@ -91,7 +91,10 @@ async function write(path, data, del) {
     } else if (col === "projects") {
       if (del) await q(sb.from("projects").delete().eq("id", id));
       else if (IS("owner")) {
-        await q(sb.from("projects").upsert({ id, ...toProject(data) }));
+        const prow = { id, ...toProject(data), phase_weights: data.phaseWeights || null };
+        const pr = await sb.from("projects").upsert(prow);
+        if (pr.error && /phase_weights/.test(pr.error.message || "")) { delete prow.phase_weights; await q(sb.from("projects").upsert(prow)); toast("Saved. Custom weights need update-016.sql in Supabase."); } // update-016 not run yet
+        else if (pr.error) throw pr.error;
         await q(sb.from("project_finance").upsert({ project_id: id, ...toFinance(data) }));
       } else {
         await q(sb.from("projects").update({ phase: data.phase || "", progress: num(data.progress), phase_progress: data.phaseProgress || {}, phases_na: data.phasesNA || [] }).eq("id", id));

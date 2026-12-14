@@ -54,19 +54,27 @@ function span(p) {
 }
 function holdsSlot(p, q) { const { s, release } = span(p); return release >= s && qOf(s) <= q && q <= qOf(release); }
 function actualCost(id) { return S.costs.filter(c => c.projectId === id).reduce((a, c) => a + (+c.amount || 0), 0); }
+/* Progress weights. Inside each stage the phases are weighted (they add to 100 per stage); overall progress weights the stages.
+   Phases marked not applicable are left out and the remaining weights are scaled back up. A project can override them. */
+const PHASE_W = { "Design": 100, "Permitting": 100, "Mobilization": 3, "Demolition": 2, "Structural": 35, "Roofing & Masonry": 20, "MEPF Roughing": 12, "Finishing": 25, "Punchlist": 3, "Occupancy Permit": 50, "Turnover": 50 };
+const STAGE_W = { "Design Phase": 10, "Permitting Phase": 5, "Construction Phase": 80, "Project Close Out": 5 };
+const wPhase = (p, ph) => { const o = p && p.phaseWeights && p.phaseWeights.phases; return o && o[ph] != null && o[ph] !== "" ? +o[ph] : (PHASE_W[ph] ?? 1); };
+const wStage = (p, st) => { const o = p && p.phaseWeights && p.phaseWeights.stages; return o && o[st] != null && o[st] !== "" ? +o[st] : (STAGE_W[st] ?? 1); };
+function wAvg(items) { const tw = items.reduce((a, x) => a + Math.max(0, x.w), 0); return items.length ? (tw > 0 ? items.reduce((a, x) => a + Math.max(0, x.w) * x.v, 0) / tw : items.reduce((a, x) => a + x.v, 0) / items.length) : 0; }
 function applicable(p) { const na = new Set(p.phasesNA || []); return PHASES.filter(ph => !na.has(ph)); }
 function phasePct(p, ph) { return Math.max(0, Math.min(100, +((p.phaseProgress || {})[ph]) || 0)); }
 function derive(p) {
   const a = applicable(p);
   if (!p.phaseProgress) return { progress: +p.progress || 0, phase: p.phase || "" };
-  const progress = a.length ? Math.round(a.reduce((t, ph) => t + phasePct(p, ph), 0) / a.length) : 0;
+  const stages = JOURNEY.map(s => ({ s, ph: s.phases.filter(x => a.includes(x)) })).filter(x => x.ph.length);
+  const progress = Math.round(wAvg(stages.map(x => ({ w: wStage(p, x.s.name), v: wAvg(x.ph.map(ph => ({ w: wPhase(p, ph), v: phasePct(p, ph) }))) }))));
   const phase = a.find(ph => phasePct(p, ph) < 100) || a[a.length - 1] || "";
   return { progress, phase };
 }
 function phaseVal(p, ph) { const d = derive(p); return p.phaseProgress ? phasePct(p, ph) : (PHASES.indexOf(ph) < PHASES.indexOf(d.phase) ? 100 : 0); }
 function journey(p) {
   const ap = applicable(p), d = derive(p);
-  return JOURNEY.map(s => { const ph = s.phases.filter(x => ap.includes(x)); const pct = ph.length ? Math.round(ph.reduce((a, x) => a + phaseVal(p, x), 0) / ph.length) : 0;
+  return JOURNEY.map(s => { const ph = s.phases.filter(x => ap.includes(x)); const pct = ph.length ? Math.round(wAvg(ph.map(x => ({ w: wPhase(p, x), v: phaseVal(p, x) })))) : 0;
     return { ...s, ph, pct, cur: ph.includes(d.phase) && pct < 100 }; }).filter(s => s.ph.length);
 }
 function currentStage(p) { const j = journey(p); return j.find(s => s.cur) || j.find(s => s.pct < 100) || j[j.length - 1] || { name: "", ph: [], pct: 0 }; }
@@ -577,15 +585,15 @@ function projectForm(p) {
     <label class="f" for="f-est">Computed direct cost, construction (₱)<input id="f-est" name="estCost" type="number" min="0" step="0.01" value="${p.estCost || ""}"></label>
     ${p.id ? `<div class="f" style="font-size:13px"><span class="muted" style="font-weight:600">Collected so far</span><b style="font:700 18px var(--display)">${peso(fin(p).collected)}</b><button type="button" class="btn sm" data-a="col-for" data-id="${p.id}">Record a collection</button></div>` : ""}
     <div class="calc" id="f-calc"></div>
-    <div class="sec">Progress per phase</div>
+    <div class="sec">Progress per phase <span class="small muted" style="font-weight:400;text-transform:none;letter-spacing:0">the small boxes are weights: each phase within its stage, and each stage in overall progress</span> <button type="button" class="btn sm" data-a="w-reset" style="float:right">Default weights</button></div>
     <div class="phform">${(() => { const d0 = derive(p); return PHASES.map((ph, i) => { const na = (p.phasesNA || []).includes(ph); const st = JOURNEY.find(s => s.phases[0] === ph); const v = p.phaseProgress ? phasePct(p, ph) : (i < PHASES.indexOf(d0.phase) ? 100 : 0);
-      return `${st ? `<div class="phfh">${esc(st.name)}</div>` : ""}<div class="r ${na ? "na" : ""}"><span>${esc(ph)}</span><input type="range" min="0" max="100" step="5" value="${v}" id="fp-${i}" data-fp="${i}" aria-label="${esc(ph)} progress"><input type="number" min="0" max="100" value="${v}" id="fn-${i}" data-fn="${i}" aria-label="${esc(ph)} percent"><label class="small"><input type="checkbox" id="fa-${i}" data-fa="${i}" ${na ? "" : "checked"}> Applies</label></div>`; }).join(""); })()}</div>
+      return `${st ? `<div class="phfh"><span>${esc(st.name)}</span><label class="small fwl">Stage weight <input type="number" min="0" max="100" step="1" data-sw="${esc(st.name)}" value="${wStage(p, st.name)}" aria-label="${esc(st.name)} weight in overall progress"></label><span class="small muted fwt" data-swt="${esc(st.name)}"></span></div>` : ""}<div class="r ${na ? "na" : ""}"><span>${esc(ph)}${(JOURNEY.find(s => s.phases.includes(ph)) || { phases: [] }).phases.length > 1 ? `<label class="fwbox" title="Weight within ${esc(stageOfPhase(ph))}">wt <input type="number" class="fw" min="0" max="100" step="1" data-pw="${esc(ph)}" value="${wPhase(p, ph)}" aria-label="${esc(ph)} weight within ${esc(stageOfPhase(ph))}"></label>` : ""}</span><input type="range" min="0" max="100" step="5" value="${v}" id="fp-${i}" data-fp="${i}" aria-label="${esc(ph)} progress"><input type="number" min="0" max="100" value="${v}" id="fn-${i}" data-fn="${i}" aria-label="${esc(ph)} percent"><label class="small"><input type="checkbox" id="fa-${i}" data-fa="${i}" ${na ? "" : "checked"}> Applies</label></div>`; }).join(""); })()}</div>
     <label class="f wide" for="f-notes">Notes<textarea id="f-notes" name="notes" rows="3">${esc(p.notes)}</textarea></label>
   </form>
   ${p.id ? `<p class="small muted">Actual cost logged: design ${peso(stageCost(p.id, "Design"))}, construction ${peso(stageCost(p.id, "Construction"))}, across ${S.costs.filter(c => c.projectId === p.id).length} entries.</p>` : ""}
   <div class="row end"><div class="row">${p.id ? `<button class="btn danger" data-a="del-project" data-id="${p.id}">Delete project</button><button class="btn" data-a="cost-for" data-id="${p.id}">Log a cost for this project</button>` : ""}</div>
   <div class="row"><button class="btn" data-a="close">Cancel</button><button class="btn primary" data-a="save-project" data-id="${p.id || ""}">Save</button></div></div>`);
-  updateCalc();
+  updateCalc(); weightTotals();
 }
 function updateCalc() {
   const box = document.getElementById("f-calc"); if (!box) return;
@@ -644,6 +652,7 @@ document.addEventListener("click", async ev => {
     const pp = {}, na = [];
     PHASES.forEach((ph, i) => { pp[ph] = Math.max(0, Math.min(100, +document.getElementById("fn-" + i).value || 0)); if (!document.getElementById("fa-" + i).checked) na.push(ph); });
     if (d.status === "Completed") applicable({ phasesNA: na }).forEach(ph => pp[ph] = 100);
+    d.phaseWeights = readWeights();
     d.phaseProgress = pp; d.phasesNA = na; Object.assign(d, derive(d));
     const prev = S.projects.find(p => p.id === id) || {}; Object.keys(prev).forEach(k => { if (!(k in d) && k !== "id") d[k] = prev[k]; });
     const pid = id || newId("p"); d.updatedAt = new Date().toISOString();
@@ -688,3 +697,24 @@ document.addEventListener("change", async e => {
 
 
 document.addEventListener("change", e => { if (e.target.id === "f-ctype") { const cp = e.target.value === "cost_plus"; document.querySelectorAll("#pf .cp-only").forEach(x => x.hidden = !cp); document.querySelectorAll("#pf .ls-only").forEach(x => x.hidden = cp); } });
+
+/* project form: weights */
+function readWeights() {
+  const phases = {}, stages = {}; let custom = false;
+  document.querySelectorAll("#pf [data-pw]").forEach(e => { const v = Math.max(0, +e.value || 0); phases[e.dataset.pw] = v; if (v !== PHASE_W[e.dataset.pw]) custom = true; });
+  document.querySelectorAll("#pf [data-sw]").forEach(e => { const v = Math.max(0, +e.value || 0); stages[e.dataset.sw] = v; if (v !== STAGE_W[e.dataset.sw]) custom = true; });
+  return custom ? { phases, stages } : null;
+}
+function weightTotals() {
+  const form = document.getElementById("pf"); if (!form) return;
+  JOURNEY.forEach(s => {
+    const out = form.querySelector(`[data-swt="${CSS.escape(s.name)}"]`); if (!out || s.phases.length < 2) { if (out) out.textContent = ""; return; }
+    const t = s.phases.reduce((a, ph) => { const e = form.querySelector(`[data-pw="${CSS.escape(ph)}"]`); return a + (e ? +e.value || 0 : 0); }, 0);
+    out.textContent = `phase weights total ${t}${t === 100 ? "" : " (scaled to 100)"}`;
+  });
+  const st = [...form.querySelectorAll("[data-sw]")].reduce((a, e) => a + (+e.value || 0), 0), sec = form.querySelector('[data-a="w-reset"]');
+  if (sec) sec.title = `Stage weights total ${st}`;
+}
+document.addEventListener("input", e => { if (e.target.closest && e.target.closest("#pf [data-pw], #pf [data-sw]")) { weightTotals(); if (typeof updateCalc === "function") updateCalc(); } });
+document.addEventListener("click", e => { const b = e.target.closest && e.target.closest('[data-a="w-reset"]'); if (!b) return; e.preventDefault();
+  document.querySelectorAll("#pf [data-pw]").forEach(x => x.value = PHASE_W[x.dataset.pw]); document.querySelectorAll("#pf [data-sw]").forEach(x => x.value = STAGE_W[x.dataset.sw]); weightTotals(); if (typeof updateCalc === "function") updateCalc(); });
