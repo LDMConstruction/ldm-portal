@@ -1,4 +1,4 @@
--- LDM Portal update 013: receipt number and "sales invoice issued" on every cost, for input VAT tracking.
+-- LDM Portal update 013: receipt number and "sales invoice issued" on every cost, to total the costs covered by a sales invoice.
 -- Run once in Supabase: SQL Editor > New query > paste > Run. Safe to run again.
 alter table public.costs add column if not exists receipt_no text not null default '';
 alter table public.costs add column if not exists sales_invoice boolean not null default false;
