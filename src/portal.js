@@ -142,20 +142,23 @@ function oopStatus(c, t) {
 const PAID = { petty_cash: "Petty cash", out_of_pocket: "Out of pocket", company: "Company", client: "Paid by client" };
 
 function vRunning() {
-  const t = pettyTotals(IS("owner") ? ME.id : null);
+  const owner = IS("owner"), emps = owner ? S.profiles.filter(p => p.role === "employee") : [];
+  const who = owner ? (emps.some(p => p.id === S.runEmp) ? S.runEmp : ME.id) : ME.id, other = owner && who !== ME.id;
+  const t = pettyTotals(owner ? who : null);
   const m = S.runMonth;
   // employees see every cost logged on their projects (by anyone); the petty cash tiles above still use only their own
   const team = IS("employee") && !S.costLogErr && S.costLog, onlyMine = !team || S.runMine;
   const src = team && !S.runMine ? S.costLog : S.costs;
-  const list = src.filter(c => (c.date || "").startsWith(m) && (IS("owner") ? c.createdBy === ME.id : true) && (!S.runPid || c.projectId === S.runPid)).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
-  const who = id => id === ME.id ? "You" : ((S.names || {})[id] || "LDM");
+  const list = src.filter(c => (c.date || "").startsWith(m) && (owner ? c.createdBy === who : true) && (!S.runPid || c.projectId === S.runPid)).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  const whoName = id => id === ME.id ? "You" : ((S.names || {})[id] || "LDM");
   const pids = [...new Set((team || S.costs).map(c => c.projectId))];
   const byCat = {}; list.forEach(c => { const k = (c.stage === "Design" ? "Design · " : "") + c.category; byCat[k] = (byCat[k] || 0) + c.amount; });
   const monthTotal = list.reduce((a, c) => a + c.amount, 0);
-  const recv = S.petty.filter(p => IS("owner") ? p.employeeId === ME.id : true);
+  const recv = S.petty.filter(p => owner ? p.employeeId === who : true);
   return `
-  <div class="head"><div><h1>Running cost</h1><p class="sub">Log every expense on site by category. Petty cash on hand is what you received less what you spent from it.</p></div>
-  <div class="row"><button class="btn" data-a="new-petty">Record cash received</button><button class="btn primary" data-a="new-exp">Log an expense</button></div></div>
+  <div class="head"><div>${owner ? `<a href="#petty" class="small">← Petty cash</a>` : ""}<h1>Running cost${other ? " · " + esc(nameOf(who)) : ""}</h1><p class="sub">${other ? `${esc(nameOf(who))}'s petty cash, expenses and out of pocket, as they see it.` : "Log every expense on site by category. Petty cash on hand is what you received less what you spent from it, after paying back out of pocket expenses."}</p></div>
+  <div class="row">${owner && emps.length ? `<select id="rm-emp" aria-label="Employee"><option value="${ME.id}" ${who === ME.id ? "selected" : ""}>Me</option>${emps.map(p => `<option value="${p.id}" ${p.id === who ? "selected" : ""}>${esc(p.full_name || p.email)}</option>`).join("")}</select>` : ""}
+    ${other ? `<button class="btn primary" data-a="new-petty">Give petty cash</button>` : `<button class="btn" data-a="new-petty">Record cash received</button><button class="btn primary" data-a="new-exp">Log an expense</button>`}</div></div>
   <div class="grid-tiles">
     <div class="tile"><span class="k">Petty cash received</span><span class="v">${peso(t.rec)}</span><span class="h">${recv.length} release${recv.length === 1 ? "" : "s"}</span></div>
     <div class="tile"><span class="k">Spent from petty cash</span><span class="v">${peso(t.spent)}</span><span class="h">all projects</span></div>
@@ -168,8 +171,8 @@ function vRunning() {
         ${pids.length > 1 ? `<select id="rm-p" aria-label="Project"><option value="">All projects</option>${pids.map(x => `<option value="${x}" ${x === S.runPid ? "selected" : ""}>${esc(projName(x))}</option>`).join("")}</select>` : ""}
         <input type="month" id="rm" value="${m}" data-local="runMonth" aria-label="Month"></div></div>
       ${list.length ? `<table><thead><tr><th>Date</th><th>Project</th><th>Category</th><th>Description</th>${team && !S.runMine ? "<th>Logged by</th>" : ""}<th>Paid from</th><th class="num">Amount</th></tr></thead><tbody>
-      ${list.map(c => { const canEdit = !c.reimbursed && (!team || c.createdBy === ME.id); return `<tr class="${canEdit ? "click" : ""}" ${canEdit ? `data-a="edit-exp" data-id="${c.id}"` : ""}><td class="small">${fmtD(c.date)}</td><td>${esc(projName(c.projectId))}</td><td class="small">${c.stage === "Design" ? `<span class="chip">Design</span> ` : ""}${esc(c.category)}</td><td class="small">${esc(c.description)}</td>${team && !S.runMine ? `<td class="small">${esc(who(c.createdBy))}</td>` : ""}
-        <td class="small">${PAID[c.paidFrom] || ""}${c.paidFrom === "out_of_pocket" && c.createdBy === ME.id ? oopStatus(c, t) : c.paidFrom === "out_of_pocket" || c.paidFrom === "client" ? (c.reimbursed ? ` <span class="chip Ongoing">Reimbursed</span>` : ` <span class="chip Proposal">Pending</span>`) : ""}</td><td class="num">${peso(c.amount)}</td></tr>`; }).join("")}
+      ${list.map(c => { const canEdit = !other && !c.reimbursed && (!team || c.createdBy === ME.id); return `<tr class="${canEdit ? "click" : ""}" ${canEdit ? `data-a="edit-exp" data-id="${c.id}"` : ""}><td class="small">${fmtD(c.date)}</td><td>${esc(projName(c.projectId))}</td><td class="small">${c.stage === "Design" ? `<span class="chip">Design</span> ` : ""}${esc(c.category)}</td><td class="small">${esc(c.description)}</td>${team && !S.runMine ? `<td class="small">${esc(whoName(c.createdBy))}</td>` : ""}
+        <td class="small">${PAID[c.paidFrom] || ""}${c.paidFrom === "out_of_pocket" && c.createdBy === who ? oopStatus(c, t) : c.paidFrom === "out_of_pocket" || c.paidFrom === "client" ? (c.reimbursed ? ` <span class="chip Ongoing">Reimbursed</span>` : ` <span class="chip Proposal">Pending</span>`) : ""}</td><td class="num">${peso(c.amount)}</td></tr>`; }).join("")}
       </tbody><tfoot><tr><td colspan="${team && !S.runMine ? 6 : 5}">Total</td><td class="num">${peso(monthTotal)}</td></tr></tfoot></table>` : `<div class="empty">No expenses logged this month.</div>`}
     </div>
     <div style="display:flex;flex-direction:column;gap:16px">
@@ -201,7 +204,7 @@ function expenseForm(c) {
 function pettyForm(e) {
   const emps = S.profiles.filter(p => p.role === "employee");
   if (IS("owner") && !emps.length) { toast("Add an employee in Team & Access first."); return; }
-  e = e || { date: ymd(new Date()), employeeId: IS("owner") ? (emps[0] || {}).id : ME.id };
+  e = e || { date: ymd(new Date()), employeeId: IS("owner") ? (emps.some(p => p.id === S.runEmp) && location.hash === "#running" ? S.runEmp : (emps[0] || {}).id) : ME.id };
   const projs = S.projects.filter(p => p.status !== "Proposal");
   openModal(`<h2>${e.id ? "Edit petty cash" : IS("owner") ? "Give petty cash" : "Record petty cash received"}</h2>
   <form id="pcf" class="fg">
@@ -224,7 +227,7 @@ function vPetty() {
   <div class="head"><div><h1>Petty cash</h1><p class="sub">Cash given to each employee, what they spent from it, and out of pocket expenses still owed. Petty cash an employee holds pays back their out of pocket expenses first.</p></div>
   <button class="btn primary" data-a="new-petty">Give petty cash</button></div>
   <div class="card scroll"><h2>By employee</h2>${emps.length ? `<table><thead><tr><th>Employee</th><th class="num">Received</th><th class="num">Spent from petty cash</th><th class="num">Out of pocket settled</th><th class="num">Cash on hand</th><th class="num">Out of pocket owed</th></tr></thead><tbody>
-    ${emps.map(p => { const t = tOf(p.id); return `<tr><td><b>${esc(p.full_name || p.email)}</b></td><td class="num">${peso(t.rec)}</td><td class="num">${peso(t.spent)}</td><td class="num">${t.settled ? peso(t.settled) : "–"}</td><td class="num ${t.hand < 0 ? "neg" : ""}"><b>${peso(t.hand)}</b></td><td class="num">${t.oop ? peso(t.oop) : "–"}</td></tr>`; }).join("")}
+    ${emps.map(p => { const t = tOf(p.id); return `<tr class="click" data-a="open-run" data-id="${p.id}" title="Open ${esc(p.full_name || p.email)}'s running cost"><td><b>${esc(p.full_name || p.email)}</b> <span class="small muted">View →</span></td><td class="num">${peso(t.rec)}</td><td class="num">${peso(t.spent)}</td><td class="num">${t.settled ? peso(t.settled) : "–"}</td><td class="num ${t.hand < 0 ? "neg" : ""}"><b>${peso(t.hand)}</b></td><td class="num">${t.oop ? peso(t.oop) : "–"}</td></tr>`; }).join("")}
   </tbody></table>` : `<div class="empty">No employees yet. Set someone's role to Employee in Team & Access.</div>`}</div>
   <div class="two">
     <div class="card scroll"><h2>Out of pocket still owed (${oop.length})</h2>${oop.length ? `<table><thead><tr><th>Date</th><th>Employee</th><th>Project</th><th>Item</th><th class="num">Amount</th><th></th></tr></thead><tbody>
@@ -515,7 +518,7 @@ const NAV = {
 const VIEWS = { overview: vOverview, progress: vProgress, clients: vClients, phases: vPhases, capacity: vCapacity, costs: vCosts, collections: vCollections, profit: vProfit,
   running: vRunning, petty: vPetty, reports: vReports, report: vReport, team: vTeam, home: vHome, billing: vRequests, bill: vBill, proposals: vProposals, proposal: vProposal, requests: vRequests, payreq: vPayReq, ledger: vLedger };
 function navList() { return (NAV[ROLE] || []).filter(([k]) => k !== "ledger" || (S.ledger || []).length || (IS("owner") && (S.ledgerErr || S.projects.some(p => p.contractType === "cost_plus")))); }
-function allowed() { return navList().map(x => x[0]).concat(["report"], IS("employee") ? [] : ["bill", "proposal", "payreq"]); }
+function allowed() { return navList().map(x => x[0]).concat(["report"], IS("employee") ? [] : ["bill", "proposal", "payreq"], IS("owner") ? ["running"] : []); }
 function current() { if (location.hash === "#requests") return "billing"; const h = location.hash.slice(1); return allowed().includes(h) && VIEWS[h] ? h : (NAV[ROLE] || [["overview"]])[0][0]; }
 function buildNav() {
   document.getElementById("nav").innerHTML = navList().map(([k, t]) => `<a href="#${k}" data-v="${k}">${t}${k === "reports" && IS("owner") ? ` <span class="n" id="n-rep"></span>` : ""}${k === "billing" ? ` <span class="n" id="n-bill"></span>` : ""}${k === "proposals" ? ` <span class="n" id="n-prop"></span>` : ""}</a>`).join("");
@@ -617,3 +620,6 @@ addEventListener("resize", queueFit);
 addEventListener("afterprint", queueFit);
 
 document.addEventListener("change", e => { if (e.target.id === "rm-who") { S.runMine = e.target.value === "mine"; render(); } else if (e.target.id === "rm-p") { S.runPid = e.target.value; render(); } });
+
+document.addEventListener("click", e => { const el = e.target.closest && e.target.closest("[data-a=open-run]"); if (!el) return; e.preventDefault(); S.runEmp = el.dataset.id; S.runMine = false; location.hash = "running"; render(); window.scrollTo(0, 0); });
+document.addEventListener("change", e => { if (e.target.id === "rm-emp") { S.runEmp = e.target.value; render(); } });
