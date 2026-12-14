@@ -405,7 +405,7 @@ function vTeam() {
     return `<tr data-user="${u.id}"><td style="min-width:200px"><input class="tin" id="tn-${u.id}" value="${esc(u.full_name)}" placeholder="Full name" aria-label="Full name"><div class="small muted">${esc(u.email)}</div></td>
       <td><select id="tr-${u.id}" ${self ? "disabled" : ""} aria-label="Role">${["pending", "employee", "client", "owner"].map(r => `<option value="${r}" ${u.role === r ? "selected" : ""}>${r[0].toUpperCase() + r.slice(1)}</option>`).join("")}</select></td>
       <td>${u.role === "owner" ? `<span class="small muted">All projects</span>` : `<div class="checks">${projs.map(p => `<label><input type="checkbox" data-mp="${u.id}" value="${p.id}" ${mine.includes(p.id) ? "checked" : ""}> ${esc(p.name)}</label>`).join("") || `<span class="small muted">No projects yet</span>`}</div>`}</td>
-      <td><button class="btn sm primary" data-a="save-user" data-id="${u.id}">Save</button></td></tr>`; }).join("")}
+      <td style="white-space:nowrap"><button class="btn sm primary" data-a="save-user" data-id="${u.id}">Save</button>${u.role === "employee" && typeof pvEnter === "function" ? ` <button class="btn sm" data-a="pv-emp" data-id="${u.id}">View as employee</button>` : ""}</td></tr>`; }).join("")}
   </tbody></table></div>`;
 }
 
@@ -533,7 +533,7 @@ document.addEventListener("change", e => {
 const NAV = {
   owner: [["overview", "Dashboard"],
     ["#", "Sales"], ["proposals", "Proposals"], ["clients", "Clients"], ["capacity", "Capacity by Quarter"],
-    ["#", "Projects"], ["phases", "Projects & Phases"], ["progress", "Project Progress"], ["reports", "Weekly Reports"], ["clientview", "View as Client"],
+    ["#", "Projects"], ["phases", "Projects & Phases"], ["progress", "Project Progress"], ["reports", "Weekly Reports"], ["clientview", "View as Client / Employee"],
     ["#", "Costs"], ["costs", "Monthly Costs"], ["petty", "Petty Cash"], ["ledger", "Cost Plus Ledger"],
     ["#", "Billing & Finance"], ["billing", "Billing & Payments"], ["collections", "Collections"], ["profit", "Profit"],
     ["#", "Settings"], ["team", "Team & Access"]],
