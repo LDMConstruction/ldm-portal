@@ -315,8 +315,14 @@ async function saveProposal(status) {
     proposal_date: p.proposal_date, valid_days: p.valid_days, total: p.total, content: p.content, status: p.status === "draft" || !p.id ? status : p.status };
   if (p.ballpark_id || p.id) body.ballpark_id = p.ballpark_id || null;
   if (p.calc || (p.id && "calc" in p)) body.calc = p.calc || null;
-  if (p.id) return await q(sb.from("proposals").update(body).eq("id", p.id).select().single());
-  return await q(sb.from("proposals").insert(body).select().single());
+  // If an SQL update hasn't been run yet, save without the newer column instead of failing
+  const NEEDS = { ballpark_id: "update-007", calc: "update-008" }, missing = [];
+  for (let i = 0; i < 3; i++) {
+    const r = p.id ? await sb.from("proposals").update(body).eq("id", p.id).select().single() : await sb.from("proposals").insert(body).select().single();
+    const col = r.error && Object.keys(NEEDS).find(k => k in body && new RegExp(`'?${k}'?`).test(r.error.message || ""));
+    if (!col) { if (r.error) throw r.error; if (missing.length) setTimeout(() => toast(`Saved. Run ${missing.join(" and ")}.sql in Supabase to keep the ${missing.includes("update-007") ? "attached ball park estimate" : "fee computation"} too.`), 400); return r.data; }
+    delete body[col]; missing.push(NEEDS[col]);
+  }
 }
 
 function onboardForm(p) {
