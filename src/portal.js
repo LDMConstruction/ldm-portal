@@ -524,17 +524,32 @@ document.addEventListener("change", e => {
 
 /* ---------- navigation by role ---------- */
 const NAV = {
-  owner: [["overview", "Dashboard"], ["proposals", "Proposals"], ["progress", "Project Progress"], ["reports", "Weekly Reports"], ["clients", "Clients"], ["phases", "Projects & Phases"], ["capacity", "Capacity by Quarter"], ["costs", "Monthly Costs"], ["collections", "Collections"], ["billing", "Billing & Payments"], ["ledger", "Cost Plus Ledger"], ["profit", "Profit"], ["petty", "Petty Cash"], ["team", "Team & Access"]],
+  owner: [["overview", "Dashboard"],
+    ["#", "Sales"], ["proposals", "Proposals"], ["clients", "Clients"], ["capacity", "Capacity by Quarter"],
+    ["#", "Projects"], ["phases", "Projects & Phases"], ["progress", "Project Progress"], ["reports", "Weekly Reports"],
+    ["#", "Costs"], ["costs", "Monthly Costs"], ["petty", "Petty Cash"], ["ledger", "Cost Plus Ledger"],
+    ["#", "Billing & Finance"], ["billing", "Billing & Payments"], ["collections", "Collections"], ["profit", "Profit"],
+    ["#", "Settings"], ["team", "Team & Access"]],
   employee: [["progress", "Progress"], ["running", "Running Cost"], ["reports", "Weekly Reports"]],
   client: [["home", "My Project"], ["ledger", "Project Costs"], ["billing", "Billing & Payments"], ["reports", "Progress Reports"]]
 };
 const VIEWS = { overview: vOverview, progress: vProgress, clients: vClients, phases: vPhases, capacity: vCapacity, costs: vCosts, collections: vCollections, profit: vProfit,
   running: vRunning, petty: vPetty, reports: vReports, report: vReport, team: vTeam, home: vHome, billing: vRequests, bill: vBill, proposals: vProposals, proposal: vProposal, requests: vRequests, payreq: vPayReq, ledger: vLedger };
-function navList() { return (NAV[ROLE] || []).filter(([k]) => k !== "ledger" || (S.ledger || []).length || (IS("owner") && (S.ledgerErr || S.projects.some(p => p.contractType === "cost_plus")))); }
+function navList() { return (NAV[ROLE] || []).filter(([k]) => k !== "#" && (k !== "ledger" || (S.ledger || []).length || (IS("owner") && (S.ledgerErr || S.projects.some(p => p.contractType === "cost_plus"))))); }
 function allowed() { return navList().map(x => x[0]).concat(["report"], IS("employee") ? [] : ["bill", "proposal", "payreq"], IS("owner") ? ["running"] : []); }
-function current() { if (location.hash === "#requests") return "billing"; const h = location.hash.slice(1); return allowed().includes(h) && VIEWS[h] ? h : (NAV[ROLE] || [["overview"]])[0][0]; }
+function current() { if (location.hash === "#requests") return "billing"; const h = location.hash.slice(1); return allowed().includes(h) && VIEWS[h] ? h : (navList()[0] || ["overview"])[0]; }
+/* Owner menu: tabs grouped under headings ("#" entries in NAV). Groups fold; folded groups are remembered on this device. */
+const NAV_FOLD_KEY = "ldm-nav-folded";
+function navFolded() { try { return JSON.parse(localStorage.getItem(NAV_FOLD_KEY) || "[]"); } catch (e) { return []; } }
+function setNavFolded(list) { try { localStorage.setItem(NAV_FOLD_KEY, JSON.stringify(list)); } catch (e) {} }
 function buildNav() {
-  document.getElementById("nav").innerHTML = navList().map(([k, t]) => `<a href="#${k}" data-v="${k}">${t}${k === "reports" && IS("owner") ? ` <span class="n" id="n-rep"></span>` : ""}${k === "billing" ? ` <span class="n" id="n-bill"></span>` : ""}${k === "proposals" ? ` <span class="n" id="n-prop"></span>` : ""}</a>`).join("");
+  const shown = new Set(navList().map(x => x[0]));
+  const link = ([k, t]) => `<a href="#${k}" data-v="${k}">${t}${k === "reports" && IS("owner") ? ` <span class="n" id="n-rep"></span>` : ""}${k === "billing" ? ` <span class="n" id="n-bill"></span>` : ""}${k === "proposals" ? ` <span class="n" id="n-prop"></span>` : ""}</a>`;
+  const groups = []; let g = { name: "", items: [] }; groups.push(g);
+  (NAV[ROLE] || []).forEach(e => { if (e[0] === "#") { g = { name: e[1], items: [] }; groups.push(g); } else if (shown.has(e[0])) g.items.push(e); });
+  const folded = navFolded();
+  document.getElementById("nav").innerHTML = groups.filter(x => x.items.length).map(x => !x.name ? x.items.map(link).join("")
+    : `<div class="navg ${folded.includes(x.name) ? "folded" : ""}" data-g="${esc(x.name)}"><button type="button" class="navh" data-a="nav-fold" aria-expanded="${!folded.includes(x.name)}">${esc(x.name)}<span class="navc" aria-hidden="true">▾</span></button><div class="navgi">${x.items.map(link).join("")}</div></div>`).join("");
   document.getElementById("sync").innerHTML = `<b>${esc(ME.full_name || ME.email)}</b><br><span>${{ owner: "Owner", employee: "Employee", client: "Client" }[ROLE]}</span> · <a href="#" data-a="signout">Sign out</a>`;
   document.body.dataset.role = ROLE;
 }
@@ -542,6 +557,7 @@ function render() {
   if (!ROLE) return;
   const v = current();
   document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.v === v || (v === "report" && a.dataset.v === "reports") || ((v === "bill" || v === "payreq") && a.dataset.v === "billing") || (v === "proposal" && a.dataset.v === (IS("owner") ? "proposals" : "home"))));
+  document.querySelectorAll("#nav .navg").forEach(g => { const has = !!g.querySelector("a.on"); g.classList.toggle("open-cur", has); });
   const nr = document.getElementById("n-rep"); if (nr) nr.textContent = S.reports.filter(r => r.status === "submitted").length || "";
   const np = document.getElementById("n-prop"); if (np) np.textContent = S.proposals.filter(p => p.status === "accepted").length || "";
   const nb = document.getElementById("n-bill"); if (nb) nb.textContent = (IS("client") ? S.billings.filter(b => b.status === "sent").length + S.milestones.filter(m => m.status === "requested").length : S.billings.filter(b => b.status === "disputed").length + openBillings().filter(b => b.status === "accepted").length) || "";
@@ -636,3 +652,11 @@ document.addEventListener("change", e => { if (e.target.id === "rm-who") { S.run
 
 document.addEventListener("click", e => { const el = e.target.closest && e.target.closest("[data-a=open-run]"); if (!el) return; e.preventDefault(); S.runEmp = el.dataset.id; S.runMine = false; location.hash = "running"; render(); window.scrollTo(0, 0); });
 document.addEventListener("change", e => { if (e.target.id === "rm-emp") { S.runEmp = e.target.value; render(); } });
+
+document.addEventListener("click", e => {
+  const b = e.target.closest && e.target.closest('[data-a="nav-fold"]'); if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  const g = b.closest(".navg"), name = g.dataset.g, list = navFolded().filter(x => x !== name);
+  const fold = !g.classList.contains("folded"); if (fold) list.push(name);
+  g.classList.toggle("folded", fold); b.setAttribute("aria-expanded", String(!fold)); setNavFolded(list);
+}, true);

@@ -566,3 +566,11 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; } /* phones must 
 .pages { transform-origin: top left; }
 .pdf-busy { position: fixed; inset: 0; z-index: 9999; background: rgba(255, 255, 255, .92); display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 16px; color: #111; }
 .lg-warn { border-left: 4px solid var(--warn); margin-bottom: 16px; } .lg-warn p { margin: 4px 0; font-size: 13px; }
+.navh { all: unset; box-sizing: border-box; display: flex; justify-content: space-between; align-items: center; width: 100%; cursor: pointer; font-size: 10.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); padding: 14px 10px 4px; border-radius: 6px; }
+.navh:hover { color: var(--ink); }
+.navh:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.navc { font-size: 11px; transition: transform .15s; }
+.navg.folded:not(.open-cur) .navgi { display: none; }
+.navg.folded:not(.open-cur) .navc { transform: rotate(-90deg); }
+.navgi { display: flex; flex-direction: column; gap: 2px; }
+@media (max-width: 900px) { .navh { display: none; } .navg, .navgi { display: contents !important; } }
