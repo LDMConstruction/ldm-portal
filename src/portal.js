@@ -260,14 +260,14 @@ function vReports() {
   const groups = IS("owner") ? [["submitted", "Waiting for your approval"], ["returned", "Returned to employee"], ["draft", "Drafts"], ["approved", "Approved"]]
     : IS("employee") ? [["returned", "Returned to you for changes"], ["draft", "Drafts"], ["submitted", "Waiting for approval"], ["approved", "Approved"]] : [["approved", "Weekly progress reports"]];
   const row = r => `<tr class="click" data-a="open-report" data-id="${r.id}"><td><b>${esc(projName(r.project_id))}</b><div class="small muted">${weekRange(r)}</div></td>
-    <td class="small">${esc(nameOf(r.created_by))}</td><td>${rchip(r.status)}</td><td class="num small">${r.progress_snapshot != null ? r.progress_snapshot + "%" : "–"}</td></tr>`;
+    <td class="small">${esc(nameOf(r.created_by))}</td><td>${rchip(r.status)}</td><td class="num small">${IS("client") ? (r.stage_progress_snapshot != null ? `${esc(stageOfPhase(r.phase_snapshot) || "")} ${r.stage_progress_snapshot}%` : esc(stageOfPhase(r.phase_snapshot) || "–")) : r.progress_snapshot != null ? r.progress_snapshot + "%" : "–"}</td></tr>`;
   const canWrite = !IS("client") && S.projects.some(p => p.status !== "Proposal");
   return `
   <div class="head"><div><h1>${IS("client") ? "Progress reports" : "Weekly reports"}</h1><p class="sub">${IS("client") ? "Weekly updates from the LDM site team, with photos." : IS("owner") ? "Reports reach clients only after you approve them." : "Fill in the week's details and photos, then submit for approval."}</p></div>
   <div class="row"><select id="rf" data-local="reportFilter" aria-label="Project"><option value="">All projects</option>${S.projects.map(p => `<option value="${p.id}" ${p.id === S.reportFilter ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
   ${canWrite ? `<button class="btn primary" data-a="new-report">New weekly report</button>` : ""}</div></div>
   ${groups.map(([st, title]) => { const g = list.filter(r => r.status === st); if (!g.length && st !== groups[0][0]) return "";
-    return `<div class="card scroll"><h2>${title} (${g.length})</h2>${g.length ? `<table><thead><tr><th>Project and week</th><th>Prepared by</th><th>Status</th><th class="num">Progress</th></tr></thead><tbody>${g.map(row).join("")}</tbody></table>` : `<div class="empty">${IS("client") ? "No reports yet. They appear here once LDM approves them." : "Nothing here."}</div>`}</div>`; }).join("")}`;
+    return `<div class="card scroll"><h2>${title} (${g.length})</h2>${g.length ? `<table><thead><tr><th>Project and week</th><th>Prepared by</th><th>Status</th><th class="num">${IS("client") ? "Stage progress" : "Progress"}</th></tr></thead><tbody>${g.map(row).join("")}</tbody></table>` : `<div class="empty">${IS("client") ? "No reports yet. They appear here once LDM approves them." : "Nothing here."}</div>`}</div>`; }).join("")}`;
 }
 
 async function loadPhotos(rid, force) {
@@ -304,7 +304,8 @@ function vReport() {
       <div><span>Project</span><b>${esc(p.name || "")}</b></div><div><span>Client</span><b>${esc(p.client || "—")}</b></div>
       <div><span>Location</span><b>${esc(p.location || "—")}</b></div><div><span>Scope</span><b>${esc(p.scope || "—")}</b></div>
     </div>
-    <div class="rd-prog"><div><span>Overall progress</span><b>${r.progress_snapshot != null ? r.progress_snapshot : derive(p).progress}%</b></div><div class="dbar"><i style="width:${r.progress_snapshot != null ? r.progress_snapshot : derive(p).progress}%"></i></div><span class="small">Stage: <b>${esc(stageOfPhase(r.phase_snapshot || derive(p).phase) || "—")}</b>${(r.phase_snapshot || derive(p).phase) ? ` · ${esc(r.phase_snapshot || derive(p).phase)}` : ""}</span></div>
+    ${(() => { const ph = r.phase_snapshot || derive(p).phase, stage = stageOfPhase(ph) || currentStage(p).name, sp = r.stage_progress_snapshot != null ? r.stage_progress_snapshot : (r.status === "approved" && r.phase_snapshot ? null : currentStage(p).pct);
+      return sp == null ? `<div class="rd-prog"><div><span>Current stage</span><b>${esc(stage || "—")}</b></div>` : `<div class="rd-prog"><div><span>${esc(stage || "Current stage")} progress</span><b>${sp}%</b></div><div class="dbar"><i style="width:${sp}%"></i></div>`; })()}<span class="small">${(r.phase_snapshot || derive(p).phase) ? `Current step: <b>${esc(r.phase_snapshot || derive(p).phase)}</b>` : ""}</span></div>
     <div class="rd-two">${sec("Manpower", r.manpower)}${sec("Weather", r.weather)}</div>
     ${sec("Work accomplished this week", r.activities)}${sec("Plan for next week", r.next_week)}${sec("Issues and concerns", r.issues)}
     ${photos === undefined ? `<p class="muted small">Loading photos…</p>` : photos.length ? `<section><h3>Site photos</h3><div class="rd-photos">${photos.map(ph => `<figure>${ph.url ? `<img src="${esc(ph.url)}" alt="${esc(ph.caption || "Site photo")}" loading="lazy">` : ""}${ph.caption ? `<figcaption>${esc(ph.caption)}</figcaption>` : ""}</figure>`).join("")}</div></section>` : ""}
@@ -345,10 +346,13 @@ async function saveReport(status) {
   const d = formData("rpf"); const p = S.projects.find(x => x.id === d.project_id) || {};
   const dv = derive(p);
   const body = { project_id: d.project_id, week_start: d.week_start, week_end: d.week_end, manpower: d.manpower, weather: d.weather,
-    activities: d.activities, next_week: d.next_week, issues: d.issues, progress_snapshot: dv.progress, phase_snapshot: dv.phase || "", status };
-  let row;
-  if (RDRAFT.id) row = await q(sb.from("reports").update(body).eq("id", RDRAFT.id).select().single());
-  else row = await q(sb.from("reports").insert(body).select().single());
+    activities: d.activities, next_week: d.next_week, issues: d.issues, progress_snapshot: dv.progress, phase_snapshot: dv.phase || "", status,
+    stage_progress_snapshot: currentStage(p).pct };
+  const send = b => RDRAFT.id ? sb.from("reports").update(b).eq("id", RDRAFT.id).select().single() : sb.from("reports").insert(b).select().single();
+  let res = await send(body);
+  if (res.error && /stage_progress_snapshot/.test(res.error.message || "")) { delete body.stage_progress_snapshot; res = await send(body); } // update-015 not run yet
+  if (res.error) throw res.error;
+  let row = res.data;
   RDRAFT = { ...RDRAFT, ...row };
   for (const inp of document.querySelectorAll("[data-cap]")) {
     const ph = (S.photoCache[RDRAFT.id] || []).find(x => x.id === inp.dataset.cap);
@@ -414,8 +418,8 @@ function vHome() {
       <div class="two">
         <div style="display:flex;flex-direction:column;gap:12px">
           ${(() => { const cs = currentStage(p); return `
-          <div class="dbig"><b>${d.progress}%</b><span class="small">overall · now in <b>${esc(cs.name || "—")}</b></span></div>
-          <div class="dbar"><i style="width:${d.progress}%"></i></div>
+          <div class="dbig"><b>${cs.pct}%</b><span class="small"><b>${esc(cs.name || "—")}</b> progress</span></div>
+          <div class="dbar"><i style="width:${cs.pct}%"></i></div>
           <h3 class="sec" style="border:none;padding:0">Your project journey</h3>
           ${journeyTracker(p)}
           <div class="jnow"><div class="row" style="justify-content:space-between"><b>${esc(cs.name)}</b><span class="small">${cs.pct}% done</span></div><span class="small muted">${esc(cs.desc || "")}</span>
