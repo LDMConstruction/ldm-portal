@@ -435,8 +435,21 @@ function vCosts() {
     ${r.months.map(v => { const pc = r.dc && v ? v / r.dc * 100 : null; return `<td class="pctcell ${pc ? "heat" : "muted"}" style="--h:${pc ? Math.min(60, 8 + pc * 2) : 0}%" title="${peso(v)}">${v ? (r.dc ? fmtPct(pc) : pesoS(v)) : "–"}</td>`; }).join("")}
     <td class="pctcell"><b>${r.dc ? fmtPct(r.months.reduce((a, v) => a + v, 0) / r.dc * 100) : "–"}</b></td><td class="pctcell"><b>${r.dc ? fmtPct(r.toDate / r.dc * 100) : "–"}</b><small>${peso(r.toDate)}</small></td></tr>`).join("")}
   </tbody></table>` : `<div class="empty">No booked projects yet.</div>`}</div>
+  ${(() => { // input VAT from receipts with a sales invoice, by month, for the selected year and project
+    const vm = MONTHS.map((m, i) => { const key = y + "-" + String(i + 1).padStart(2, "0"), rows = yc.filter(c => c.date.startsWith(key));
+      const si = rows.filter(c => c.salesInvoice), siAmt = si.reduce((a, c) => a + (+c.amount || 0), 0);
+      return { m, n: si.length, siAmt, vat: si.reduce((a, c) => a + inputVat(c.amount), 0), noSi: rows.filter(c => !c.salesInvoice).reduce((a, c) => a + (+c.amount || 0), 0), noRcpt: rows.filter(c => !c.receiptNo).length }; });
+    const T = vm.reduce((a, r) => ({ n: a.n + r.n, siAmt: a.siAmt + r.siAmt, vat: a.vat + r.vat, noSi: a.noSi + r.noSi, noRcpt: a.noRcpt + r.noRcpt }), { n: 0, siAmt: 0, vat: 0, noSi: 0, noRcpt: 0 });
+    return `<div class="card scroll"><div><h2>Input VAT from sales invoices · ${y}</h2><p class="small muted" style="margin:4px 0 0">Costs marked "Sales invoice issued". Amounts are VAT inclusive, so input VAT = amount × 12/112. Check with your accountant before filing.</p></div>
+      <div class="grid-tiles" style="margin:12px 0"><div class="tile hi"><span class="k">Claimable input VAT</span><span class="v">${peso(T.vat)}</span><span class="h">from ${T.n} sales invoice${T.n === 1 ? "" : "s"}</span></div>
+        <div class="tile"><span class="k">Costs with sales invoice</span><span class="v">${peso(T.siAmt)}</span><span class="h">VAT inclusive</span></div>
+        <div class="tile"><span class="k">Costs without sales invoice</span><span class="v">${peso(T.noSi)}</span><span class="h">no input VAT</span></div>
+        <div class="tile"><span class="k">Entries without receipt no.</span><span class="v">${T.noRcpt}</span><span class="h">${T.noRcpt ? "add the receipt number" : "all recorded"}</span></div></div>
+      <table><thead><tr><th>Month</th><th class="num">Sales invoices</th><th class="num">Amount with SI</th><th class="num">Input VAT</th><th class="num">Amount without SI</th></tr></thead><tbody>
+      ${vm.map(r => `<tr><td><b>${r.m}</b></td><td class="num ${r.n ? "" : "muted"}">${r.n || "–"}</td><td class="num ${r.siAmt ? "" : "muted"}">${r.siAmt ? peso(r.siAmt) : "–"}</td><td class="num ${r.vat ? "" : "muted"}">${r.vat ? `<b>${peso(r.vat)}</b>` : "–"}</td><td class="num ${r.noSi ? "" : "muted"}">${r.noSi ? peso(r.noSi) : "–"}</td></tr>`).join("")}
+      </tbody><tfoot><tr><td>${y}</td><td class="num">${T.n}</td><td class="num">${peso(T.siAmt)}</td><td class="num">${peso(T.vat)}</td><td class="num">${peso(T.noSi)}</td></tr></tfoot></table></div>`; })()}
   <div class="card scroll"><div class="row" style="justify-content:space-between"><h2>Entries for ${MONTHS[+S.costMonth.slice(5) - 1]} ${S.costMonth.slice(0, 4)}</h2><input type="month" id="cm" value="${S.costMonth}" data-local="costMonth" aria-label="Month"></div>
-  ${monthList.length ? `<table><thead><tr><th>Date</th><th>Project</th><th>Stage</th><th>Category</th><th>Description</th><th>Logged by</th><th class="num">Amount</th></tr></thead><tbody>${monthList.map(c => `<tr class="click" data-a="edit-cost" data-id="${c.id}"><td class="small">${fmtD(c.date)}</td><td>${esc(projName(c.projectId))}</td><td>${stageOf(c) === "Design" ? `<span class="chip">Design</span>` : `<span class="small muted">Construction</span>`}</td><td class="small">${esc(c.category)}</td><td class="small">${esc(c.description || "")}</td><td class="small">${esc(nameOf(c.createdBy))}${c.paidFrom && c.paidFrom !== "company" ? `<div class="muted">${PAID[c.paidFrom]}</div>` : ""}</td><td class="num">${peso(c.amount)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">No entries this month. Click a month above or log a cost.</div>`}</div>`;
+  ${monthList.length ? `<table><thead><tr><th>Date</th><th>Project</th><th>Stage</th><th>Category</th><th>Description</th><th>Receipt</th><th>Logged by</th><th class="num">Amount</th></tr></thead><tbody>${monthList.map(c => `<tr class="click" data-a="edit-cost" data-id="${c.id}"><td class="small">${fmtD(c.date)}</td><td>${esc(projName(c.projectId))}</td><td>${stageOf(c) === "Design" ? `<span class="chip">Design</span>` : `<span class="small muted">Construction</span>`}</td><td class="small">${esc(c.category)}</td><td class="small">${esc(c.description || "")}</td><td class="small">${esc(c.receiptNo || "–")}${c.salesInvoice ? `<div><span class="chip Ongoing">SI</span> <span class="muted">VAT ${peso(inputVat(c.amount))}</span></div>` : ""}</td><td class="small">${esc(nameOf(c.createdBy))}${c.paidFrom && c.paidFrom !== "company" ? `<div class="muted">${PAID[c.paidFrom]}</div>` : ""}</td><td class="num">${peso(c.amount)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">No entries this month. Click a month above or log a cost.</div>`}</div>`;
 }
 
 function vCollections() {
@@ -579,6 +592,20 @@ function updateCalc() {
   box.innerHTML = `<div><span>Total contract cost</span><b>${peso(c)}</b><span>Design ${pesoS(dc)} · Construction ${pesoS(cc)}</span></div><div><span>Computed direct cost</span><b>${peso(e)}</b></div><div><span>Protected profit</span>${c && e ? `<b class="${pr < 0 ? "neg" : "pos"}">${peso(pr)}</b><span>${Math.round(pr / c * 100)}% of contract</span>` : `<b class="muted">–</b><span>shows once contract and direct cost are entered</span>`}</div>`;
 }
 
+/* Input VAT: amounts are VAT inclusive, so the claimable input VAT on a sales invoice is 12/112 of it */
+const VAT_RATE = 0.12;
+const inputVat = amt => Math.round((+amt || 0) * VAT_RATE / (1 + VAT_RATE) * 100) / 100;
+function receiptFields(c, pre) {
+  return `<label class="f" for="${pre}-rno">Receipt / invoice no.<input id="${pre}-rno" name="receiptNo" placeholder="e.g. SI 004512 or OR 1123" value="${esc(c.receiptNo || "")}"></label>
+    <label class="checkrow f" for="${pre}-si" style="align-self:end"><input type="checkbox" id="${pre}-si" name="salesInvoice" ${c.salesInvoice ? "checked" : ""}> Sales invoice issued (VAT)
+      <span class="small muted" id="${pre}-vat" style="display:block;font-weight:400"></span></label>`;
+}
+document.addEventListener("input", e => updVatHint(e)); document.addEventListener("change", e => updVatHint(e));
+function updVatHint(e) {
+  const f = e.target.closest && e.target.closest("#cf, #xf"); if (!f) return;
+  const pre = f.id === "cf" ? "c" : "x", si = document.getElementById(pre + "-si"), amt = f.querySelector('[name="amount"]'), out = document.getElementById(pre + "-vat");
+  if (out) out.textContent = si && si.checked && +amt.value ? `Input VAT ${peso(inputVat(amt.value))} (12/112 of the amount)` : "";
+}
 function costForm(c) {
   if (!c) { const pid = S.costProject || (S.projects.find(p => p.status === "Ongoing") || S.projects.find(p => p.status !== "Proposal") || {}).id || ""; const pp = S.projects.find(p => p.id === pid) || {};
     const st = ["Design", "Permitting"].includes(derive(pp).phase) ? "Design" : "Construction"; c = { date: ymd(new Date()), stage: st, category: st === "Design" ? DESIGN_CATS[0] : CATS[0], projectId: pid }; }
@@ -591,6 +618,7 @@ function costForm(c) {
     <label class="f" for="c-stage">Stage<select id="c-stage" name="stage">${STAGES.map(x => `<option ${x === st0 ? "selected" : ""}>${x}</option>`).join("")}</select></label>
     <label class="f" for="c-cat">Category<select id="c-cat" name="category">${(cats0.includes(c.category) ? cats0 : [c.category, ...cats0]).map(x => `<option ${x === c.category ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label>
     <label class="f" for="c-amt">Amount (₱)<input id="c-amt" name="amount" type="number" min="0" step="0.01" required value="${c.amount || ""}"></label>
+    ${receiptFields(c, "c")}
     <label class="f wide" for="c-desc">Description<input id="c-desc" name="description" placeholder="${st0 === "Design" ? "e.g. architect fee, soil test, blueprint printing" : "e.g. 200 bags cement, week 3 payroll"}" value="${esc(c.description)}"></label>
   </form>
   <div class="row end"><div>${c.id ? `<button class="btn danger" data-a="del-cost" data-id="${c.id}">Delete entry</button>` : ""}</div>

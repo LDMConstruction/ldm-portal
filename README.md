@@ -39,6 +39,7 @@ When the portal gets new features, run the matching update file once in the SQL 
 | `supabase/update-010.sql` | Cost plus PM fee billing per project: monthly or at close out |
 | `supabase/update-011.sql` | Cost plus agreements: onboarding creates a cost plus project and the initial project fund payment (needs 009 and 010) |
 | `supabase/update-012.sql` | Employees see every cost logged on their assigned projects on Running Cost, read only |
+| `supabase/update-013.sql` | Receipt no. and "sales invoice issued" on costs; input VAT summary on Monthly Costs |
 
 Update files are safe to run again if you're not sure whether you already ran one.
 

@@ -34,7 +34,7 @@ function toFinance(d) {
   else if (d.contractType === "lump_sum") { out.contract_type = "lump_sum"; out.pm_fee_pct = 0; }
   return out;
 }
-const fromCost = r => ({ id: r.id, projectId: r.project_id, date: r.date, stage: r.stage, category: catName(r.category), amount: num(r.amount), description: r.description || "", paidFrom: r.paid_from, reimbursed: r.reimbursed, createdBy: r.created_by });
+const fromCost = r => ({ id: r.id, projectId: r.project_id, date: r.date, stage: r.stage, category: catName(r.category), amount: num(r.amount), description: r.description || "", paidFrom: r.paid_from, reimbursed: r.reimbursed, createdBy: r.created_by, receiptNo: r.receipt_no || "", salesInvoice: !!r.sales_invoice });
 const fromCol = r => ({ id: r.id, projectId: r.project_id, date: r.date, amount: num(r.amount), stage: r.stage, type: r.type, reference: r.reference || "", mode: r.mode, notes: r.notes || "" });
 const fromPetty = r => ({ id: r.id, employeeId: r.employee_id, projectId: r.project_id, date: r.date, amount: num(r.amount), note: r.note || "", createdBy: r.created_by });
 
@@ -98,8 +98,16 @@ async function write(path, data, del) {
       }
     } else if (col === "costs") {
       if (del) await q(sb.from("costs").delete().eq("id", id));
-      else await q(sb.from("costs").upsert({ id, project_id: data.projectId, date: data.date, stage: data.stage === "Design" ? "Design" : "Construction",
-        category: data.category, amount: num(data.amount), description: data.description || "", paid_from: data.paidFrom || (IS("owner") ? "company" : "petty_cash") }));
+      else {
+        const row = { id, project_id: data.projectId, date: data.date, stage: data.stage === "Design" ? "Design" : "Construction",
+          category: data.category, amount: num(data.amount), description: data.description || "", paid_from: data.paidFrom || (IS("owner") ? "company" : "petty_cash"),
+          receipt_no: (data.receiptNo || "").trim(), sales_invoice: !!data.salesInvoice && data.salesInvoice !== "false" };
+        const r = await sb.from("costs").upsert(row);
+        if (r.error && /receipt_no|sales_invoice/.test(r.error.message || "")) { // update-013 not run yet: save without the receipt fields
+          delete row.receipt_no; delete row.sales_invoice; await q(sb.from("costs").upsert(row));
+          toast("Saved, but the receipt no. and sales invoice need update-013.sql in Supabase.");
+        } else if (r.error) throw r.error;
+      }
     } else if (col === "collections") {
       if (del) await q(sb.from("collections").delete().eq("id", id));
       else await q(sb.from("collections").upsert({ id, project_id: data.projectId, date: data.date, amount: num(data.amount), stage: data.stage === "Design" ? "Design" : "Construction",
@@ -171,7 +179,7 @@ function vRunning() {
         ${pids.length > 1 ? `<select id="rm-p" aria-label="Project"><option value="">All projects</option>${pids.map(x => `<option value="${x}" ${x === S.runPid ? "selected" : ""}>${esc(projName(x))}</option>`).join("")}</select>` : ""}
         <input type="month" id="rm" value="${m}" data-local="runMonth" aria-label="Month"></div></div>
       ${list.length ? `<table><thead><tr><th>Date</th><th>Project</th><th>Category</th><th>Description</th>${team && !S.runMine ? "<th>Logged by</th>" : ""}<th>Paid from</th><th class="num">Amount</th></tr></thead><tbody>
-      ${list.map(c => { const canEdit = !other && !c.reimbursed && (!team || c.createdBy === ME.id); return `<tr class="${canEdit ? "click" : ""}" ${canEdit ? `data-a="edit-exp" data-id="${c.id}"` : ""}><td class="small">${fmtD(c.date)}</td><td>${esc(projName(c.projectId))}</td><td class="small">${c.stage === "Design" ? `<span class="chip">Design</span> ` : ""}${esc(c.category)}</td><td class="small">${esc(c.description)}</td>${team && !S.runMine ? `<td class="small">${esc(whoName(c.createdBy))}</td>` : ""}
+      ${list.map(c => { const canEdit = !other && !c.reimbursed && (!team || c.createdBy === ME.id); return `<tr class="${canEdit ? "click" : ""}" ${canEdit ? `data-a="edit-exp" data-id="${c.id}"` : ""}><td class="small">${fmtD(c.date)}</td><td>${esc(projName(c.projectId))}</td><td class="small">${c.stage === "Design" ? `<span class="chip">Design</span> ` : ""}${esc(c.category)}</td><td class="small">${esc(c.description)}${c.receiptNo || c.salesInvoice ? `<div class="muted">${c.receiptNo ? "Receipt " + esc(c.receiptNo) : ""}${c.salesInvoice ? ` <span class="chip Ongoing">SI</span>` : ""}</div>` : ""}</td>${team && !S.runMine ? `<td class="small">${esc(whoName(c.createdBy))}</td>` : ""}
         <td class="small">${PAID[c.paidFrom] || ""}${c.paidFrom === "out_of_pocket" && c.createdBy === who ? oopStatus(c, t) : c.paidFrom === "out_of_pocket" || c.paidFrom === "client" ? (c.reimbursed ? ` <span class="chip Ongoing">Reimbursed</span>` : ` <span class="chip Proposal">Pending</span>`) : ""}</td><td class="num">${peso(c.amount)}</td></tr>`; }).join("")}
       </tbody><tfoot><tr><td colspan="${team && !S.runMine ? 6 : 5}">Total</td><td class="num">${peso(monthTotal)}</td></tr></tfoot></table>` : `<div class="empty">No expenses logged this month.</div>`}
     </div>
@@ -195,6 +203,7 @@ function expenseForm(c) {
     <label class="f" for="c-stage">Stage<select id="c-stage" name="stage">${STAGES.map(x => `<option ${x === st0 ? "selected" : ""}>${x}</option>`).join("")}</select></label>
     <label class="f" for="c-cat">Category<select id="c-cat" name="category">${(cats.includes(c.category) ? cats : [c.category, ...cats]).map(x => `<option ${x === c.category ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label>
     <label class="f" for="x-paid">Paid from<select id="x-paid" name="paidFrom">${[["petty_cash", "Petty cash"], ["out_of_pocket", "Out of pocket (my own money)"], ["company", "Paid by the company"], ["client", "Paid by the client (LDM reimburses)"]].map(([v, t]) => `<option value="${v}" ${v === (c.paidFrom || "petty_cash") ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+    ${receiptFields(c, "x")}
     <label class="f wide" for="c-desc">Description<input id="c-desc" name="description" placeholder="e.g. 20 bags cement, tricycle for deliveries" value="${esc(c.description)}"></label>
   </form>
   <div class="row end"><div>${c.id ? `<button class="btn danger" data-a="del-exp" data-id="${c.id}">Delete entry</button>` : ""}</div>
