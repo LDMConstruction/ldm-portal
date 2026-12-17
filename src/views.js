@@ -461,6 +461,21 @@ function vCosts() {
     <select id="cp" data-local="costProject" aria-label="Project"><option value="">All projects</option>${S.projects.map(p => `<option value="${p.id}" ${p.id === S.costProject ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
     <button class="btn primary" data-a="new-cost">Log a cost</button></div></div>
   <div class="card">${yt ? `<div class="legend"><span style="--c:var(--brand)">Design stage</span><span style="--c:var(--muted)">Construction stage</span></div>` + chart : `<div class="empty">No costs logged for ${y} yet. Log materials, labor and other expenses per project to build this summary.</div>`}</div>
+  ${(() => { // peso cost per project per month, all stages; click a project to filter the page to it
+    const list = S.projects.filter(p => p.status !== "Proposal" || S.costs.some(c => c.projectId === p.id));
+    const rows = list.map(p => { const all = S.costs.filter(c => c.projectId === p.id), yr = all.filter(c => (c.date || "").startsWith(y + "-"));
+      const months = MONTHS.map((m, i) => { const key = y + "-" + String(i + 1).padStart(2, "0"); return yr.filter(c => (c.date || "").startsWith(key)).reduce((a, c) => a + (+c.amount || 0), 0); });
+      return { p, months, year: months.reduce((a, v) => a + v, 0), toDate: all.filter(c => (c.date || "") < (y + 1) + "-01").reduce((a, c) => a + (+c.amount || 0), 0), dc: +p.estCost || 0 }; })
+      .filter(r => r.toDate || ["Ongoing", "Onboarded"].includes(r.p.status)).sort((a, b) => b.year - a.year || b.toDate - a.toDate);
+    if (!rows.length) return "";
+    const col = i => rows.reduce((a, r) => a + r.months[i], 0);
+    return `<div class="card scroll"><div><h2>Monthly cost by project, ${y}</h2><p class="small muted" style="margin:4px 0 0">Everything logged per project each month, design and construction stage together. Click a project to see only its costs on this page.</p></div>
+    <table class="cbp"><thead><tr><th>Project</th>${MONTHS.map(m => `<th class="num">${m}</th>`).join("")}<th class="num">${y}</th><th class="num">To date</th><th class="num">Direct cost</th><th class="num">Used</th></tr></thead><tbody>
+    ${rows.map(r => { const u = r.dc ? r.toDate / r.dc * 100 : null; return `<tr class="click ${S.costProject === r.p.id ? "sel" : ""}" data-a="cost-proj" data-id="${r.p.id}"><td><b>${esc(r.p.name)}</b><div class="small muted">${esc(r.p.status)}</div></td>
+      ${r.months.map((v, i) => `<td class="num ${v ? "" : "muted"}">${v ? peso(v) : "–"}</td>`).join("")}<td class="num"><b>${peso(r.year)}</b></td><td class="num">${peso(r.toDate)}</td><td class="num">${r.dc ? peso(r.dc) : `<span class="muted">not set</span>`}</td>
+      <td class="num ${u > 100 ? "neg" : ""}">${u === null ? "–" : Math.round(u) + "%"}</td></tr>`; }).join("")}
+    </tbody><tfoot><tr><td>All projects</td>${MONTHS.map((m, i) => `<td class="num">${col(i) ? peso(col(i)) : "–"}</td>`).join("")}<td class="num">${peso(rows.reduce((a, r) => a + r.year, 0))}</td><td class="num">${peso(rows.reduce((a, r) => a + r.toDate, 0))}</td><td class="num">${peso(rows.reduce((a, r) => a + r.dc, 0))}</td><td></td></tr></tfoot></table>
+    ${S.costProject ? `<p class="small" style="margin:8px 0 0">Showing only <b>${esc(projName(S.costProject))}</b> below. <a href="#" data-a="cost-proj" data-id="">Show all projects</a></p>` : ""}</div>`; })()}
   <div class="card scroll"><div><h2>By month and category</h2><p class="small muted" style="margin:4px 0 0">% accomplishment = month construction cost ÷ computed direct cost × 100. Design stage costs are shown separately and don't count toward construction accomplishment. Direct cost base: ${direct ? peso(direct) : "not set yet (add it in each project)"}${S.costProject ? "" : " for all booked projects"}.</p></div>
   <table><thead><tr><th>Month</th><th class="num" style="color:var(--accent)">Design stage</th>${CATS.map(c => `<th class="num">${esc(c)}</th>`).join("")}<th class="num">Construction total</th><th class="num">% Accomp.</th><th class="num">Cumulative %</th></tr></thead><tbody>
   ${grid.map((r, i) => `<tr class="click" data-a="pick-month" data-m="${r.key}"><td><b>${r.m}</b></td><td class="num ${r.td ? "" : "muted"}">${r.td ? peso(r.td) : "–"}</td>${CATS.map(c => `<td class="num ${r.row[c] ? "" : "muted"}">${r.row[c] ? peso(r.row[c]) : "–"}</td>`).join("")}<td class="num"><b>${r.tc ? peso(r.tc) : "–"}</b></td><td class="num"><b>${r.tc ? fmtPct(pctOf(r.tc)) : "–"}</b></td><td class="num muted">${r.tc || cum[i] ? fmtPct(pctOf(cum[i])) : "–"}</td></tr>`).join("")}
@@ -871,3 +886,6 @@ document.addEventListener("input", e => {
 document.addEventListener("change", e => { const t = e.target; if (!t.closest || !t.closest("#phform") || !PFD) return;
   if (t.dataset.pic != null) { const r = t.parentElement.querySelector("[data-pir]"); if (r) { r.value = t.checked ? 100 : 0; r.dispatchEvent(new Event("input", { bubbles: true })); } }
   if (t.dataset.pfa != null) { readPhForm(); t.closest(".pfr").classList.toggle("na", !t.checked); } });
+
+document.addEventListener("click", e => { const el = e.target.closest && e.target.closest("[data-a=cost-proj]"); if (!el) return; e.preventDefault();
+  S.costProject = S.costProject === el.dataset.id ? "" : el.dataset.id; render(); });
