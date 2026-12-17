@@ -41,30 +41,34 @@ function vRequests() {
       ${ms.length ? `<table><thead><tr><th>Payment</th><th>Milestone</th><th class="num">Amount</th><th>Status</th><th></th></tr></thead><tbody>
       ${ms.map(m => `<tr><td class="small"><b>${esc(m.label)}</b>${+m.percent ? ` · ${+m.percent}%` : ""}<div class="muted">${esc(m.stage)}</div></td><td class="small">${esc(m.milestone)}${m.status === "requested" && m.due_date ? `<div class="muted">Due ${fmtD(m.due_date)}</div>` : ""}${m.status === "paid" && m.paid_at ? `<div class="muted">Paid ${fmtD(m.paid_at.slice(0, 10))}</div>` : ""}</td>
         <td class="num">${peso(m.amount)}</td><td>${mchip(m)}</td><td><div class="row" style="gap:6px;flex-wrap:nowrap">
-        ${(m.status || "scheduled") === "scheduled" ? `<button class="btn sm" data-a="mr-request" data-id="${m.id}">Request</button>` : ""}
+        ${(m.status || "scheduled") === "scheduled" ? `<button class="btn sm" data-a="mr-request" data-id="${m.id}">Request</button>` : ""}<button class="btn sm" data-a="mr-edit" data-id="${m.id}">Edit</button>
         ${m.status === "requested" ? `<button class="btn sm primary" data-a="mr-pay" data-id="${m.id}">Record payment</button><button class="btn sm" data-a="mr-doc" data-id="${m.id}">Document</button><button class="btn sm" data-a="mr-cancel" data-id="${m.id}">Cancel request</button>` : ""}
         ${m.status === "paid" ? `<button class="btn sm" data-a="mr-doc" data-id="${m.id}">Document</button><button class="btn sm" data-a="mr-unpay" data-id="${m.id}">Undo paid</button>` : ""}<button class="btn sm danger" data-a="mr-del" data-id="${m.id}" title="Delete this payment">Delete</button></div></td></tr>`).join("")}</tbody></table>` : `<div class="empty">No payment schedule. Use One-off request to bill this client.</div>`}</div>`; }).join("")}`;
 }
 
-function requestForm(m, pid) {
+/* mode: "new" (one-off request), "request" (send a scheduled payment), "edit" (change any payment) */
+function requestForm(m, pid, mode) {
   const isNew = !m, projs = S.projects.filter(p => p.status !== "Proposal");
   if (isNew && !projs.length) { toast("Add a project first."); return; }
+  mode = isNew ? "new" : mode || (m.status === "scheduled" || !m.status ? "request" : "edit");
   const due = new Date(); due.setDate(due.getDate() + 7);
   m = m || { project_id: pid || projs[0].id, stage: "Design", label: "", milestone: "", amount: "", status: "scheduled" };
-  openModal(`<h2>${isNew ? "New payment request" : m.status === "requested" ? "Edit payment request" : "Request payment"}</h2>
-  <p class="small muted" style="margin:0">The client sees this on their account as a payment due, with your note.</p>
+  const sending = mode !== "edit", showDue = sending || m.status === "requested";
+  const title = { new: "New payment request", request: "Request payment", edit: m.status === "requested" ? "Edit payment request" : m.status === "paid" ? "Edit paid payment" : "Edit scheduled payment" }[mode];
+  openModal(`<h2>${title}</h2>
+  <p class="small muted" style="margin:0">${showDue ? "The client sees this on their account as a payment due, with your note." : m.status === "paid" ? "Changes here don't change the collection you recorded for it." : "The client doesn't see this until you request it."}</p>
   <form id="mrf" class="fg">
-    ${isNew ? `<label class="f wide" for="mr-proj">Project<select id="mr-proj">${projs.map(p => `<option value="${p.id}" ${p.id === m.project_id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>
-      <label class="f" for="mr-stage">For<select id="mr-stage"><option ${m.stage === "Design" ? "selected" : ""}>Design</option><option ${m.stage === "Construction" ? "selected" : ""}>Construction</option></select></label>
-      <label class="f" for="mr-label">Payment<input id="mr-label" placeholder="e.g. Additional works, Change order 1" required></label>
-      <label class="f wide" for="mr-ms">Description<input id="mr-ms" placeholder="What the payment is for"></label>
-      <label class="f" for="mr-amt-base">Amount, before VAT (₱)<input id="mr-amt-base" type="number" min="0" step="0.01" required></label>`
-    : `<div class="f wide"><span class="muted" style="font-weight:600">Payment</span><b>${esc(projName(m.project_id))} · ${esc(m.label)} · ${peso(m.amount)}</b><span class="small muted">${esc(m.milestone)}</span><input type="hidden" id="mr-amt-base" value="${+m.amount || 0}"></div>`}
+    ${isNew ? `<label class="f wide" for="mr-proj">Project<select id="mr-proj">${projs.map(p => `<option value="${p.id}" ${p.id === m.project_id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>`
+      : `<div class="f wide" style="display:flex;flex-direction:column;gap:4px"><span class="muted" style="font-weight:600">Project</span><b>${esc(projName(m.project_id))}</b></div>`}
+    <label class="f" for="mr-stage">For<select id="mr-stage"><option ${m.stage === "Design" ? "selected" : ""}>Design</option><option ${m.stage === "Construction" ? "selected" : ""}>Construction</option></select></label>
+    <label class="f" for="mr-label">Payment<input id="mr-label" value="${esc(m.label)}" placeholder="e.g. Additional works, Change order 1" required></label>
+    <label class="f wide" for="mr-ms">Description<input id="mr-ms" value="${esc(m.milestone || "")}" placeholder="What the payment is for"></label>
+    <label class="f" for="mr-amt-base">Amount, before VAT (₱)<input id="mr-amt-base" type="number" min="0" step="0.01" value="${m.amount === "" ? "" : +m.amount || 0}" required></label>
     ${taxFields("mr", !!m.vat, !!m.wht, false)}
-    <label class="f" for="mr-due">Due date<input id="mr-due" type="date" value="${esc(m.due_date || ymd(due))}" required></label>
-    <label class="f wide" for="mr-note">Note to client (optional)<textarea id="mr-note" rows="2" placeholder="e.g. Initial design and 3D perspectives submitted Nov 24. Please settle via EastWest Bank.">${esc(m.request_note || "")}</textarea></label>
+    ${showDue ? `<label class="f" for="mr-due">Due date<input id="mr-due" type="date" value="${esc(m.due_date || ymd(due))}" required></label>
+    <label class="f wide" for="mr-note">Note to client (optional)<textarea id="mr-note" rows="2" placeholder="e.g. Initial design and 3D perspectives submitted Nov 24. Please settle via EastWest Bank.">${esc(m.request_note || "")}</textarea></label>` : ""}
   </form>
-  <div class="row end"><div></div><div class="row"><button class="btn" data-a="close">Cancel</button><button class="btn primary" data-a="mr-save" data-id="${m.id || ""}">${m.status === "requested" ? "Save" : "Send request to client"}</button></div></div>`);
+  <div class="row end"><div>${!isNew ? `<button class="btn danger" data-a="mr-del" data-id="${m.id}">Delete</button>` : ""}</div><div class="row"><button class="btn" data-a="close">Cancel</button><button class="btn primary" data-a="mr-save" data-id="${m.id || ""}" data-mode="${mode}">${sending ? "Send request to client" : "Save"}</button></div></div>`);
   taxRefresh("mr", "mr-amt-base");
 }
 
@@ -112,7 +116,7 @@ function vPayReq() {
   const contract = reqContract(p, m.stage), over = m.status === "requested" && m.due_date && parseD(m.due_date) < today();
   return `
   <div class="head no-print"><div><a href="#billing" class="small">← Billing and payments</a><h1>Payment request ${esc(no)}</h1><div class="row" style="margin-top:6px">${mchip(m)}</div></div>
-  <div class="row"><button class="btn primary" data-a="print">Download PDF</button>${owner && m.status === "requested" ? `<button class="btn" data-a="mr-pay" data-id="${m.id}">Record payment</button>` : ""}${owner ? `<button class="btn danger" data-a="mr-del" data-id="${m.id}">Delete</button>` : ""}</div></div>
+  <div class="row"><button class="btn primary" data-a="print">Download PDF</button>${owner && m.status === "requested" ? `<button class="btn" data-a="mr-pay" data-id="${m.id}">Record payment</button>` : ""}${owner ? `<button class="btn" data-a="mr-edit" data-id="${m.id}">Edit</button><button class="btn danger" data-a="mr-del" data-id="${m.id}">Delete</button>` : ""}</div></div>
   <p class="small muted no-print" style="margin:-6px 0 0">In the print window, choose <b>Save as PDF</b> as the destination to download the file.</p>
   <article class="report-doc preq">
     <header class="rd-head"><img src="logo.png" alt="LDM Construction"><div><b>PAYMENT REQUEST</b><span>No. ${esc(no)}</span><span>Date ${fmtD((m.requested_at || ymd(new Date())).slice(0, 10))}</span></div></header>
@@ -148,22 +152,27 @@ document.addEventListener("click", async ev => {
   try {
     if (a === "mr-doc") { ev.preventDefault(); S.viewReq = id; location.hash = "payreq"; render(); window.scrollTo(0, 0); }
     else if (a === "mr-new") requestForm(null, el.dataset.pid);
-    else if (a === "mr-request" || a === "mr-edit") requestForm(S.milestones.find(m => m.id === id));
+    else if (a === "mr-request") requestForm(S.milestones.find(m => m.id === id), null, "request");
+    else if (a === "mr-edit") requestForm(S.milestones.find(m => m.id === id), null, "edit");
     else if (a === "mr-save") {
       const f = document.getElementById("mrf"); if (!f.reportValidity()) return;
       const g = x => (document.getElementById(x) || {}).value;
-      const fields = { status: "requested", due_date: g("mr-due") || null, request_note: (g("mr-note") || "").trim(), requested_at: new Date().toISOString(),
+      const mode = el.dataset.mode || "new", old = id ? S.milestones.find(m => m.id === id) || {} : {}, amount = +g("mr-amt-base") || 0;
+      const fields = { stage: g("mr-stage"), label: g("mr-label").trim(), milestone: (g("mr-ms") || "").trim(), amount,
         vat: document.getElementById("mr-vat").checked, wht: document.getElementById("mr-wht").checked };
+      if (id && Math.abs(amount - (+old.amount || 0)) > 0.005) fields.percent = 0; // a changed amount is no longer "x% of the contract"
+      if (document.getElementById("mr-due")) Object.assign(fields, { due_date: g("mr-due") || null, request_note: (g("mr-note") || "").trim() });
+      if (mode !== "edit") Object.assign(fields, { status: "requested", requested_at: new Date().toISOString() });
       el.disabled = true;
       const run = () => { if (id) return sb.from("project_milestones").update(fields).eq("id", id);
         const pid = g("mr-proj"), n = S.milestones.filter(m => m.project_id === pid).length;
-        return sb.from("project_milestones").insert({ project_id: pid, stage: g("mr-stage"), label: g("mr-label").trim(), milestone: (g("mr-ms") || "").trim(), percent: 0, amount: +g("mr-amt-base") || 0, sort: n + 1, ...fields }); };
+        return sb.from("project_milestones").insert({ project_id: pid, percent: 0, sort: n + 1, ...fields }); };
       let r = await run();
       if (r.error && /'?(vat|wht)'?/.test(r.error.message || "") && /column/.test(r.error.message || "")) { // update-018 not run yet
         const lost = fields.vat || fields.wht; delete fields.vat; delete fields.wht; r = await run();
         if (!r.error && lost) setTimeout(() => toast("Sent without VAT/WTH. Run update-018.sql in Supabase to add them."), 600); }
       if (r.error) throw r.error;
-      closeModal(); await loadAll(); render(); toast("Request sent. The client can now see it on their account.");
+      closeModal(); await loadAll(); render(); toast(mode === "edit" ? (old.status === "requested" ? "Saved. The client sees the updated request." : "Saved") : "Request sent. The client can now see it on their account.");
     }
     else if (a === "mr-cancel") {
       if (!el.dataset.armed) { el.dataset.armed = "1"; el.textContent = "Click again to cancel"; setTimeout(() => { if (el.isConnected) { delete el.dataset.armed; el.textContent = "Cancel request"; } }, 4000); return; }
@@ -173,7 +182,7 @@ document.addEventListener("click", async ev => {
       const m = S.milestones.find(x => x.id === id); if (!m) return;
       if (!el.dataset.armed) { el.dataset.armed = "1"; el.textContent = "Click again to delete"; setTimeout(() => { if (el.isConnected) { delete el.dataset.armed; el.textContent = "Delete"; } }, 4000); return; }
       el.disabled = true;
-      await q(sb.from("project_milestones").delete().eq("id", id));
+      await q(sb.from("project_milestones").delete().eq("id", id)); closeModal();
       if (S.viewReq === id && location.hash === "#payreq") location.hash = "billing";
       await loadAll(); render();
       toast(m.status === "paid" ? "Payment deleted. The collection you recorded for it stays in Collections." : "Payment deleted. The client no longer sees it.");
