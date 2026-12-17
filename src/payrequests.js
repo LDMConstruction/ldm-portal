@@ -29,7 +29,7 @@ function vRequests() {
   </div>
   ${req.length || bills.length ? `<div class="card scroll"><h2>Waiting for payment (${req.length + bills.length})</h2><table><thead><tr><th>Project</th><th>Payment</th><th>Due</th><th class="num">Amount</th><th>Status</th><th></th></tr></thead><tbody>
     ${req.sort((a, b) => (a.due_date || "9").localeCompare(b.due_date || "9")).map(m => `<tr><td><b>${esc(projName(m.project_id))}</b></td><td class="small">${esc(m.label)}<div class="muted">${esc(m.milestone)}</div></td><td class="small">${m.due_date ? fmtD(m.due_date) : "—"}</td><td class="num">${peso(reqDue(m))}${m.vat || m.wht ? `<div class="small muted">${peso(m.amount)}${m.vat ? " + VAT" : ""}${m.wht ? " − WTH" : ""}</div>` : ""}</td><td>${mchip(m)}</td>
-      <td><div class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn sm primary" data-a="mr-pay" data-id="${m.id}">Record payment</button><button class="btn sm" data-a="mr-edit" data-id="${m.id}">Edit</button><button class="btn sm" data-a="mr-doc" data-id="${m.id}">Document</button></div></td></tr>`).join("")}
+      <td><div class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn sm primary" data-a="mr-pay" data-id="${m.id}">Record payment</button><button class="btn sm" data-a="mr-edit" data-id="${m.id}">Edit</button><button class="btn sm" data-a="mr-doc" data-id="${m.id}">Document</button><button class="btn sm danger" data-a="mr-del" data-id="${m.id}">Delete</button></div></td></tr>`).join("")}
     ${bills.map(b => `<tr><td><b>${esc(projName(b.project_id))}</b></td><td class="small">Progress Billing No. ${b.billing_no}<div class="muted">Accepted ${fmtD((b.responded_at || "").slice(0, 10))}${billPaid(b) ? ` · ${peso(billPaid(b))} received` : ""}</div></td><td class="small">—</td><td class="num">${peso(+b.amount_due - billPaid(b))}</td><td><span class="chip Ongoing">Accepted</span></td>
       <td><div class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn sm primary" data-a="pay-bill" data-id="${b.id}">Record payment</button><button class="btn sm" data-a="open-bill" data-id="${b.id}">Open</button></div></td></tr>`).join("")}</tbody></table></div>` : ""}
   ${vBilling(true)}
@@ -43,7 +43,7 @@ function vRequests() {
         <td class="num">${peso(m.amount)}</td><td>${mchip(m)}</td><td><div class="row" style="gap:6px;flex-wrap:nowrap">
         ${(m.status || "scheduled") === "scheduled" ? `<button class="btn sm" data-a="mr-request" data-id="${m.id}">Request</button>` : ""}
         ${m.status === "requested" ? `<button class="btn sm primary" data-a="mr-pay" data-id="${m.id}">Record payment</button><button class="btn sm" data-a="mr-doc" data-id="${m.id}">Document</button><button class="btn sm" data-a="mr-cancel" data-id="${m.id}">Cancel request</button>` : ""}
-        ${m.status === "paid" ? `<button class="btn sm" data-a="mr-doc" data-id="${m.id}">Document</button><button class="btn sm" data-a="mr-unpay" data-id="${m.id}">Undo paid</button>` : ""}</div></td></tr>`).join("")}</tbody></table>` : `<div class="empty">No payment schedule. Use One-off request to bill this client.</div>`}</div>`; }).join("")}`;
+        ${m.status === "paid" ? `<button class="btn sm" data-a="mr-doc" data-id="${m.id}">Document</button><button class="btn sm" data-a="mr-unpay" data-id="${m.id}">Undo paid</button>` : ""}<button class="btn sm danger" data-a="mr-del" data-id="${m.id}" title="Delete this payment">Delete</button></div></td></tr>`).join("")}</tbody></table>` : `<div class="empty">No payment schedule. Use One-off request to bill this client.</div>`}</div>`; }).join("")}`;
 }
 
 function requestForm(m, pid) {
@@ -112,7 +112,7 @@ function vPayReq() {
   const contract = reqContract(p, m.stage), over = m.status === "requested" && m.due_date && parseD(m.due_date) < today();
   return `
   <div class="head no-print"><div><a href="#billing" class="small">← Billing and payments</a><h1>Payment request ${esc(no)}</h1><div class="row" style="margin-top:6px">${mchip(m)}</div></div>
-  <div class="row"><button class="btn primary" data-a="print">Download PDF</button>${owner && m.status === "requested" ? `<button class="btn" data-a="mr-pay" data-id="${m.id}">Record payment</button>` : ""}</div></div>
+  <div class="row"><button class="btn primary" data-a="print">Download PDF</button>${owner && m.status === "requested" ? `<button class="btn" data-a="mr-pay" data-id="${m.id}">Record payment</button>` : ""}${owner ? `<button class="btn danger" data-a="mr-del" data-id="${m.id}">Delete</button>` : ""}</div></div>
   <p class="small muted no-print" style="margin:-6px 0 0">In the print window, choose <b>Save as PDF</b> as the destination to download the file.</p>
   <article class="report-doc preq">
     <header class="rd-head"><img src="logo.png" alt="LDM Construction"><div><b>PAYMENT REQUEST</b><span>No. ${esc(no)}</span><span>Date ${fmtD((m.requested_at || ymd(new Date())).slice(0, 10))}</span></div></header>
@@ -168,6 +168,15 @@ document.addEventListener("click", async ev => {
     else if (a === "mr-cancel") {
       if (!el.dataset.armed) { el.dataset.armed = "1"; el.textContent = "Click again to cancel"; setTimeout(() => { if (el.isConnected) { delete el.dataset.armed; el.textContent = "Cancel request"; } }, 4000); return; }
       await q(sb.from("project_milestones").update({ status: "scheduled", requested_at: null, due_date: null }).eq("id", id)); await loadAll(); render(); toast("Request cancelled. The client no longer sees it.");
+    }
+    else if (a === "mr-del") {
+      const m = S.milestones.find(x => x.id === id); if (!m) return;
+      if (!el.dataset.armed) { el.dataset.armed = "1"; el.textContent = "Click again to delete"; setTimeout(() => { if (el.isConnected) { delete el.dataset.armed; el.textContent = "Delete"; } }, 4000); return; }
+      el.disabled = true;
+      await q(sb.from("project_milestones").delete().eq("id", id));
+      if (S.viewReq === id && location.hash === "#payreq") location.hash = "billing";
+      await loadAll(); render();
+      toast(m.status === "paid" ? "Payment deleted. The collection you recorded for it stays in Collections." : "Payment deleted. The client no longer sees it.");
     }
     else if (a === "mr-unpay") { await q(sb.from("project_milestones").update({ status: "requested", paid_at: null }).eq("id", id)); await loadAll(); render(); toast("Back to requested"); }
     else if (a === "mr-pay") {
