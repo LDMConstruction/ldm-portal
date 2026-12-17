@@ -23,12 +23,12 @@ function vRequests() {
   <div class="head"><div><h1>Billing and payments</h1><p class="sub">Request payments from the schedule, send progress billings, and record what clients pay. Clients only see a payment once you request it, and a progress billing once you send it.</p></div>
   <div class="row"><button class="btn" data-a="new-bill">New progress billing</button><button class="btn primary" data-a="mr-new">New payment request</button></div></div>
   <div class="grid-tiles">
-    <div class="tile hi"><span class="k">Requested, unpaid</span><span class="v">${peso(req.reduce((a, m) => a + +m.amount, 0) + billsDue)}</span><span class="h">${req.length} request${req.length === 1 ? "" : "s"}${bills.length ? ` and ${bills.length} accepted billing${bills.length === 1 ? "" : "s"}` : ""} with clients</span></div>
-    <div class="tile"><span class="k">Overdue</span><span class="v ${overdue.length ? "neg" : ""}">${overdue.length}</span><span class="h">${overdue.length ? peso(overdue.reduce((a, m) => a + +m.amount, 0)) + " past due date" : "nothing past due"}</span></div>
+    <div class="tile hi"><span class="k">Requested, unpaid</span><span class="v">${peso(req.reduce((a, m) => a + reqDue(m), 0) + billsDue)}</span><span class="h">${req.length} request${req.length === 1 ? "" : "s"}${bills.length ? ` and ${bills.length} accepted billing${bills.length === 1 ? "" : "s"}` : ""} with clients</span></div>
+    <div class="tile"><span class="k">Overdue</span><span class="v ${overdue.length ? "neg" : ""}">${overdue.length}</span><span class="h">${overdue.length ? peso(overdue.reduce((a, m) => a + reqDue(m), 0)) + " past due date" : "nothing past due"}</span></div>
     <div class="tile"><span class="k">Paid this month</span><span class="v">${peso(paidMonth.reduce((a, m) => a + +m.amount, 0))}</span><span class="h">${paidMonth.length} request${paidMonth.length === 1 ? "" : "s"} settled</span></div>
   </div>
   ${req.length || bills.length ? `<div class="card scroll"><h2>Waiting for payment (${req.length + bills.length})</h2><table><thead><tr><th>Project</th><th>Payment</th><th>Due</th><th class="num">Amount</th><th>Status</th><th></th></tr></thead><tbody>
-    ${req.sort((a, b) => (a.due_date || "9").localeCompare(b.due_date || "9")).map(m => `<tr><td><b>${esc(projName(m.project_id))}</b></td><td class="small">${esc(m.label)}<div class="muted">${esc(m.milestone)}</div></td><td class="small">${m.due_date ? fmtD(m.due_date) : "—"}</td><td class="num">${peso(m.amount)}</td><td>${mchip(m)}</td>
+    ${req.sort((a, b) => (a.due_date || "9").localeCompare(b.due_date || "9")).map(m => `<tr><td><b>${esc(projName(m.project_id))}</b></td><td class="small">${esc(m.label)}<div class="muted">${esc(m.milestone)}</div></td><td class="small">${m.due_date ? fmtD(m.due_date) : "—"}</td><td class="num">${peso(reqDue(m))}${m.vat || m.wht ? `<div class="small muted">${peso(m.amount)}${m.vat ? " + VAT" : ""}${m.wht ? " − WTH" : ""}</div>` : ""}</td><td>${mchip(m)}</td>
       <td><div class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn sm primary" data-a="mr-pay" data-id="${m.id}">Record payment</button><button class="btn sm" data-a="mr-edit" data-id="${m.id}">Edit</button><button class="btn sm" data-a="mr-doc" data-id="${m.id}">Document</button></div></td></tr>`).join("")}
     ${bills.map(b => `<tr><td><b>${esc(projName(b.project_id))}</b></td><td class="small">Progress Billing No. ${b.billing_no}<div class="muted">Accepted ${fmtD((b.responded_at || "").slice(0, 10))}${billPaid(b) ? ` · ${peso(billPaid(b))} received` : ""}</div></td><td class="small">—</td><td class="num">${peso(+b.amount_due - billPaid(b))}</td><td><span class="chip Ongoing">Accepted</span></td>
       <td><div class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn sm primary" data-a="pay-bill" data-id="${b.id}">Record payment</button><button class="btn sm" data-a="open-bill" data-id="${b.id}">Open</button></div></td></tr>`).join("")}</tbody></table></div>` : ""}
@@ -58,12 +58,14 @@ function requestForm(m, pid) {
       <label class="f" for="mr-stage">For<select id="mr-stage"><option ${m.stage === "Design" ? "selected" : ""}>Design</option><option ${m.stage === "Construction" ? "selected" : ""}>Construction</option></select></label>
       <label class="f" for="mr-label">Payment<input id="mr-label" placeholder="e.g. Additional works, Change order 1" required></label>
       <label class="f wide" for="mr-ms">Description<input id="mr-ms" placeholder="What the payment is for"></label>
-      <label class="f" for="mr-amt">Amount (₱)<input id="mr-amt" type="number" min="0" step="0.01" required></label>`
-    : `<div class="f wide"><span class="muted" style="font-weight:600">Payment</span><b>${esc(projName(m.project_id))} · ${esc(m.label)} · ${peso(m.amount)}</b><span class="small muted">${esc(m.milestone)}</span></div>`}
+      <label class="f" for="mr-amt-base">Amount, before VAT (₱)<input id="mr-amt-base" type="number" min="0" step="0.01" required></label>`
+    : `<div class="f wide"><span class="muted" style="font-weight:600">Payment</span><b>${esc(projName(m.project_id))} · ${esc(m.label)} · ${peso(m.amount)}</b><span class="small muted">${esc(m.milestone)}</span><input type="hidden" id="mr-amt-base" value="${+m.amount || 0}"></div>`}
+    ${taxFields("mr", !!m.vat, !!m.wht, false)}
     <label class="f" for="mr-due">Due date<input id="mr-due" type="date" value="${esc(m.due_date || ymd(due))}" required></label>
     <label class="f wide" for="mr-note">Note to client (optional)<textarea id="mr-note" rows="2" placeholder="e.g. Initial design and 3D perspectives submitted Nov 24. Please settle via EastWest Bank.">${esc(m.request_note || "")}</textarea></label>
   </form>
   <div class="row end"><div></div><div class="row"><button class="btn" data-a="close">Cancel</button><button class="btn primary" data-a="mr-save" data-id="${m.id || ""}">${m.status === "requested" ? "Save" : "Send request to client"}</button></div></div>`);
+  taxRefresh("mr", "mr-amt-base");
 }
 
 /* Client: only what is currently due */
@@ -75,10 +77,10 @@ function clientDueCard(p, noProposal) {
   const billHtml = bills.map(b => { const left = +b.amount_due - billPaid(b), review = b.status === "sent";
     return `<div class="due ${review ? "review" : ""}"><div><b>Progress Billing No. ${b.billing_no}</b><span class="small muted">${review ? "Waiting for your review. Please check and accept it." : `Accepted ${fmtD((b.responded_at || "").slice(0, 10))}`}</span>
       <a href="#" class="small" data-a="open-bill" data-id="${b.id}">${review ? "Review billing" : "View billing"}</a></div><div class="r"><b>${peso(left)}</b><span class="small muted">${review ? "after you accept" : "due now"}</span></div></div>`; }).join("");
-  const dueTotal = due.reduce((a, m) => a + +m.amount, 0) + bills.filter(b => b.status === "accepted").reduce((a, b) => a + +b.amount_due - billPaid(b), 0);
+  const dueTotal = due.reduce((a, m) => a + reqDue(m), 0) + bills.filter(b => b.status === "accepted").reduce((a, b) => a + +b.amount_due - billPaid(b), 0);
   html += due.length || bills.length ? `<div class="duelist">${billHtml}` + (due.length ? due.map(m => { const over = m.due_date && parseD(m.due_date) < today();
       return `<div class="due ${over ? "over" : ""}"><div><b>${esc(m.label)}</b><span class="small muted">${esc(m.milestone)}</span>${m.request_note ? `<span class="small">${esc(m.request_note)}</span>` : ""}<a href="#" class="small" data-a="mr-doc" data-id="${m.id}">Download payment request</a></div>
-        <div class="r"><b>${peso(m.amount)}</b><span class="small ${over ? "neg" : "muted"}">${m.due_date ? (over ? "Overdue since " : "Due ") + fmtD(m.due_date) : ""}</span></div></div>`; }).join("") : "") +
+        <div class="r"><b>${peso(reqDue(m))}</b>${m.vat || m.wht ? `<span class="small muted">${peso(m.amount)}${m.vat ? " + 12% VAT" : ""}${m.wht ? " less 2% WTH" : ""}</span>` : ""}<span class="small ${over ? "neg" : "muted"}">${m.due_date ? (over ? "Overdue since " : "Due ") + fmtD(m.due_date) : ""}</span></div></div>`; }).join("") : "") +
       `<p class="small muted" style="margin:0">Total due now ${peso(dueTotal)}. Bank details are on each payment request document.</p></div>`
     : `<div class="empty">No payment due right now.</div>`;
   html += review.map(b => `<div class="answer" style="border-left-color:var(--warn);background:var(--warn-soft)"><b style="font-size:15px">Progress Billing No. ${b.billing_no} (${peso(b.amount_due)}) is waiting for your review.</b> Once you accept it, it shows here as a payment due. <a href="#" data-a="open-bill" data-id="${b.id}">Review billing</a></div>`).join("");
@@ -89,7 +91,7 @@ function vClientBilling() {
   return `<div class="head"><div><h1>Billing and payments</h1><p class="sub">What is due now, progress billings from LDM for your review, and your payment history.</p></div></div>
     ${S.projects.map(p => `<div class="card"><h2>${esc(p.name)}</h2>${clientDueCard(p, true)}</div>`).join("")}
     ${vBilling(true)}
-    <div class="card scroll"><h2>Payment history</h2>${S.collections.length ? `<table><thead><tr><th>Date</th><th>Project</th><th>For</th><th>Reference</th><th class="num">Amount</th></tr></thead><tbody>${S.collections.slice().sort((a, b) => (b.date || "").localeCompare(a.date || "")).map(c => `<tr><td class="small">${fmtD(c.date)}</td><td class="small">${esc(projName(c.projectId))}</td><td class="small">${esc(c.stage)} · ${esc(c.type)}</td><td class="small">${esc(c.reference)}</td><td class="num">${peso(c.amount)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">No payments recorded yet.</div>`}</div>`;
+    <div class="card scroll"><h2>Payment history</h2>${S.collections.length ? `<table><thead><tr><th>Date</th><th>Project</th><th>For</th><th>Reference</th><th class="num">Amount</th></tr></thead><tbody>${S.collections.slice().sort((a, b) => (b.date || "").localeCompare(a.date || "")).map(c => `<tr><td class="small">${fmtD(c.date)}</td><td class="small">${esc(projName(c.projectId))}</td><td class="small">${esc(c.stage)} · ${esc(c.type)}</td><td class="small">${esc(c.reference)}</td><td class="num">${peso(c.amount)}${taxNote(c)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">No payments recorded yet.</div>`}</div>`;
 }
 
 /* ---------- downloadable payment request document ---------- */
@@ -121,7 +123,10 @@ function vPayReq() {
     </div>
     <section><h3>Details</h3><table class="btable"><thead><tr><th>Description</th><th>Contract</th><th class="num">Amount</th></tr></thead><tbody>
       <tr><td><b>${esc(m.label)}</b>${m.milestone ? `<div>${esc(m.milestone)}</div>` : ""}${+m.percent ? `<div class="small">${+m.percent}% of the ${m.stage === "Design" ? "design" : "construction"} contract</div>` : ""}</td><td>${m.stage === "Design" ? "Design" : "Construction"}</td><td class="num">${peso(m.amount)}</td></tr>
-    </tbody><tfoot><tr><td colspan="2"><b>Amount due</b></td><td class="num"><b>${peso(m.amount)}</b></td></tr></tfoot></table></section>
+    </tbody><tfoot>${m.vat || m.wht ? (() => { const t = taxOf(+m.amount, m.vat, m.wht);
+      return `${m.vat ? `<tr><td colspan="2">Add 12% VAT</td><td class="num">${peso(t.vat)}</td></tr>` : ""}${m.wht ? `<tr><td colspan="2">Less 2% withholding tax (WTH)</td><td class="num">(${peso(t.wht)})</td></tr>` : ""}`; })() : ""}
+      <tr><td colspan="2"><b>Amount due</b></td><td class="num"><b>${peso(reqDue(m))}</b></td></tr></tfoot></table>
+      ${m.wht ? `<p class="small" style="margin:8px 0 0">Please issue BIR Form 2307 (Certificate of Creditable Tax Withheld at Source) for the ${peso(taxOf(+m.amount, m.vat, m.wht).wht)} withheld.</p>` : ""}</section>
     ${contract ? `<section><h3>${m.stage === "Design" ? "Design" : "Construction"} contract summary</h3><table class="bsum"><tbody>
       <tr><td>Contract amount</td><td class="num">${peso(contract)}</td></tr>
       <tr><td>Payments received before this request</td><td class="num">${peso(paidBefore)}</td></tr>
@@ -147,11 +152,17 @@ document.addEventListener("click", async ev => {
     else if (a === "mr-save") {
       const f = document.getElementById("mrf"); if (!f.reportValidity()) return;
       const g = x => (document.getElementById(x) || {}).value;
-      const fields = { status: "requested", due_date: g("mr-due") || null, request_note: (g("mr-note") || "").trim(), requested_at: new Date().toISOString() };
+      const fields = { status: "requested", due_date: g("mr-due") || null, request_note: (g("mr-note") || "").trim(), requested_at: new Date().toISOString(),
+        vat: document.getElementById("mr-vat").checked, wht: document.getElementById("mr-wht").checked };
       el.disabled = true;
-      if (id) await q(sb.from("project_milestones").update(fields).eq("id", id));
-      else { const pid = g("mr-proj"); const n = S.milestones.filter(m => m.project_id === pid).length;
-        await q(sb.from("project_milestones").insert({ project_id: pid, stage: g("mr-stage"), label: g("mr-label").trim(), milestone: (g("mr-ms") || "").trim(), percent: 0, amount: +g("mr-amt") || 0, sort: n + 1, ...fields })); }
+      const run = () => { if (id) return sb.from("project_milestones").update(fields).eq("id", id);
+        const pid = g("mr-proj"), n = S.milestones.filter(m => m.project_id === pid).length;
+        return sb.from("project_milestones").insert({ project_id: pid, stage: g("mr-stage"), label: g("mr-label").trim(), milestone: (g("mr-ms") || "").trim(), percent: 0, amount: +g("mr-amt-base") || 0, sort: n + 1, ...fields }); };
+      let r = await run();
+      if (r.error && /'?(vat|wht)'?/.test(r.error.message || "") && /column/.test(r.error.message || "")) { // update-018 not run yet
+        const lost = fields.vat || fields.wht; delete fields.vat; delete fields.wht; r = await run();
+        if (!r.error && lost) setTimeout(() => toast("Sent without VAT/WTH. Run update-018.sql in Supabase to add them."), 600); }
+      if (r.error) throw r.error;
       closeModal(); await loadAll(); render(); toast("Request sent. The client can now see it on their account.");
     }
     else if (a === "mr-cancel") {
@@ -161,7 +172,7 @@ document.addEventListener("click", async ev => {
     else if (a === "mr-unpay") { await q(sb.from("project_milestones").update({ status: "requested", paid_at: null }).eq("id", id)); await loadAll(); render(); toast("Back to requested"); }
     else if (a === "mr-pay") {
       const m = S.milestones.find(x => x.id === id); PAYING = id;
-      collectionForm({ projectId: m.project_id, date: ymd(new Date()), amount: m.amount, stage: m.stage, type: /^PB|progress/i.test(m.label) ? "Progress billing" : /down|1st|^design 1st/i.test(m.label) ? "Downpayment" : "Other", reference: "", notes: `${m.label}${m.milestone ? ": " + m.milestone : ""}`.slice(0, 200) });
+      collectionForm({ projectId: m.project_id, date: ymd(new Date()), amount: m.amount, vatOn: !!m.vat, whtOn: !!m.wht, stage: m.stage, type: /^PB|progress/i.test(m.label) ? "Progress billing" : /down|1st|^design 1st/i.test(m.label) ? "Downpayment" : "Other", reference: "", notes: `${m.label}${m.milestone ? ": " + m.milestone : ""}`.slice(0, 200) });
     }
   } catch (e) { toast(friendly(e)); el.disabled = false; }
 });

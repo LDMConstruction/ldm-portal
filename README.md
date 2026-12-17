@@ -44,6 +44,7 @@ When the portal gets new features, run the matching update file once in the SQL 
 | `supabase/update-015.sql` | Weekly reports keep the current stage progress, shown to clients instead of overall progress |
 | `supabase/update-016.sql` | Custom progress weights per project (phase and stage weights) |
 | `supabase/update-017.sql` | Editable phases per project (rename, add, reorder) and checklist items per phase |
+| `supabase/update-018.sql` | 12% VAT and 2% withholding tax on payment requests and collections |
 
 Update files are safe to run again if you're not sure whether you already ran one.
 

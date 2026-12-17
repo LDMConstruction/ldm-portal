@@ -495,7 +495,7 @@ function vCollections() {
   const mNow = ym(new Date());
   const thisMonth = S.collections.filter(c => (c.date || "").startsWith(mNow)).reduce((a, c) => a + (+c.amount || 0), 0);
   const months = MONTHS.map((m, i) => { const key = y + "-" + String(i + 1).padStart(2, "0");
-    const inn = S.collections.filter(c => (c.date || "").startsWith(key)).reduce((a, c) => a + (+c.amount || 0), 0);
+    const inn = S.collections.filter(c => (c.date || "").startsWith(key)).reduce((a, c) => a + colCash(c), 0);
     const out = S.costs.filter(c => (c.date || "").startsWith(key)).reduce((a, c) => a + (+c.amount || 0), 0);
     return { m, key, inn, out, net: inn - out }; });
   const yi = months.reduce((a, r) => a + r.inn, 0), yo = months.reduce((a, r) => a + r.out, 0);
@@ -519,14 +519,43 @@ function vCollections() {
   </tbody><tfoot><tr><td>Total</td><td class="num">${peso(T.dc)}</td><td class="num">${peso(T.kd)}</td><td class="num">${peso(T.cc)}</td><td class="num">${peso(T.kc)}</td><td class="num">${peso(T.k)}</td><td class="num">${peso(T.c - T.k)}</td><td>${pbar(T.k, T.c)}</td><td></td></tr></tfoot></table>` : `<div class="empty">No booked projects yet.</div>`}</div>
   <div class="two">
     <div class="card scroll"><h2>Payments received in ${y}</h2>${list.length ? `<table><thead><tr><th>Date</th><th>Project</th><th>For</th><th>Type</th><th>Reference</th><th class="num">Amount</th></tr></thead><tbody>
-    ${list.map(c => `<tr class="click" data-a="edit-col" data-id="${c.id}"><td class="small">${fmtD(c.date)}</td><td>${esc(projName(c.projectId))}</td><td>${c.stage === "Design" ? `<span class="chip">Design</span>` : `<span class="small muted">Construction</span>`}</td><td class="small">${esc(c.type || "")}</td><td class="small">${esc(c.reference || "")}</td><td class="num">${peso(c.amount)}</td></tr>`).join("")}
-    </tbody></table>` : `<div class="empty">No payments recorded for ${y}. Click Record a collection when a client pays.</div>`}</div>
+    ${list.map(c => `<tr class="click" data-a="edit-col" data-id="${c.id}"><td class="small">${fmtD(c.date)}</td><td>${esc(projName(c.projectId))}</td><td>${c.stage === "Design" ? `<span class="chip">Design</span>` : `<span class="small muted">Construction</span>`}</td><td class="small">${esc(c.type || "")}</td><td class="small">${esc(c.reference || "")}</td><td class="num">${peso(c.amount)}${taxNote(c)}</td></tr>`).join("")}
+    </tbody></table>${(() => { const tv = list.reduce((a, c) => a + (+c.vat || 0), 0), tw = list.reduce((a, c) => a + (+c.wht || 0), 0);
+      return tv || tw ? `<p class="small" style="margin:10px 0 0">${y}: VAT collected <b>${peso(tv)}</b> · 2% withheld by clients <b>${peso(tw)}</b> <span class="muted">(collect BIR Form 2307 for each)</span></p>` : ""; })()}` : `<div class="empty">No payments recorded for ${y}. Click Record a collection when a client pays.</div>`}</div>
     ${clientOwedCard()}
-    <div class="card scroll"><h2>Cash in vs cash out, ${y}</h2><table><thead><tr><th>Month</th><th class="num">Collected</th><th class="num">Costs</th><th class="num">Net</th></tr></thead><tbody>
+    <div class="card scroll"><h2>Cash in vs cash out, ${y}</h2><table><thead><tr><th>Month</th><th class="num">Cash received</th><th class="num">Costs</th><th class="num">Net</th></tr></thead><tbody>
     ${months.map(r => `<tr><td>${r.m}</td><td class="num ${r.inn ? "" : "muted"}">${r.inn ? peso(r.inn) : "–"}</td><td class="num ${r.out ? "" : "muted"}">${r.out ? peso(r.out) : "–"}</td><td class="num ${r.net < 0 ? "neg" : r.net > 0 ? "pos" : "muted"}">${r.inn || r.out ? peso(r.net) : "–"}</td></tr>`).join("")}
     </tbody><tfoot><tr><td>${y}</td><td class="num">${peso(yi)}</td><td class="num">${peso(yo)}</td><td class="num ${yi - yo < 0 ? "neg" : ""}">${peso(yi - yo)}</td></tr></tfoot></table></div>
   </div>`;
 }
+
+/* ---------- 12% VAT and 2% withholding tax ---------- */
+const VAT_RATE = 0.12, WHT_RATE = 0.02;
+function taxOf(base, vat, wht) { const v = vat ? r2(base * VAT_RATE) : 0, w = wht ? r2(base * WHT_RATE) : 0; return { base: +base || 0, vat: v, wht: w, net: r2((+base || 0) + v - w) }; }
+const reqDue = m => taxOf(+m.amount, m.vat, m.wht).net;          // what the client pays on a payment request
+const colCash = c => r2((+c.amount || 0) + (+c.vat || 0) - (+c.wht || 0)); // cash actually received
+const taxNote = c => (+c.vat || +c.wht) ? `<div class="small muted">${+c.vat ? `+ VAT ${peso(c.vat)}` : ""}${+c.vat && +c.wht ? " · " : ""}${+c.wht ? `less WTH ${peso(c.wht)}` : ""} · received ${peso(colCash(c))}</div>` : "";
+/* the VAT / WTH boxes and live breakdown used on the request and collection forms */
+function taxFields(pre, vat, wht, cashEditable) {
+  return `<div class="f wide taxbox" data-tax="${pre}"><span class="muted" style="font-weight:600">Taxes</span>
+    <div class="row" style="gap:18px;flex-wrap:wrap"><label class="small"><input type="checkbox" id="${pre}-vat" ${vat ? "checked" : ""}> Add 12% VAT</label><label class="small"><input type="checkbox" id="${pre}-wht" ${wht ? "checked" : ""}> Less 2% WTH</label>
+    ${cashEditable ? `<label class="small" for="${pre}-cash" style="display:flex;align-items:center;gap:6px">Cash received (₱)<input id="${pre}-cash" type="number" min="0" step="0.01" style="width:150px"></label>` : ""}</div>
+    <div class="small" id="${pre}-tx"></div></div>`;
+}
+function taxRefresh(pre, amtId) {
+  const a = document.getElementById(amtId); if (!a) return;
+  const vat = document.getElementById(pre + "-vat").checked, wht = document.getElementById(pre + "-wht").checked, t = taxOf(+a.value || 0, vat, wht);
+  const out = document.getElementById(pre + "-tx"), cash = document.getElementById(pre + "-cash");
+  if (cash && document.activeElement !== cash) cash.value = t.base ? t.net.toFixed(2) : "";
+  if (out) out.innerHTML = vat || wht ? `${peso(t.base)}${vat ? ` + VAT ${peso(t.vat)}` : ""}${wht ? ` − WTH ${peso(t.wht)}` : ""} = <b>${peso(t.net)}</b> ${pre === "mr" ? "due from the client" : "received"}${wht ? `<br><span class="muted">The client withholds ${peso(t.wht)} and should give you BIR Form 2307 for it.</span>` : ""}` : `<span class="muted">No VAT or WTH. ${pre === "mr" ? "The client pays" : "Cash received"} ${peso(t.base)}.</span>`;
+}
+document.addEventListener("input", e => { const t = e.target, box = t.closest && t.closest("#modal") && document.querySelector("#modal [data-tax]"); if (!box) return;
+  const pre = box.dataset.tax, amtId = pre === "mr" ? "mr-amt-base" : "k-amt";
+  if (t.id === pre + "-cash") { // typed the cash received: work back to the amount applied to the contract
+    const vat = document.getElementById(pre + "-vat").checked, wht = document.getElementById(pre + "-wht").checked;
+    document.getElementById(amtId).value = r2((+t.value || 0) / (1 + (vat ? VAT_RATE : 0) - (wht ? WHT_RATE : 0))).toFixed(2); }
+  taxRefresh(pre, amtId); });
+document.addEventListener("change", e => { const t = e.target; if (t.id && /^(mr|k)-(vat|wht)$/.test(t.id)) { const pre = t.id.split("-")[0]; taxRefresh(pre, pre === "mr" ? "mr-amt-base" : "k-amt"); } });
 
 function collectionForm(c) {
   c = c || { date: ymd(new Date()), type: "Downpayment", stage: "Construction", projectId: (S.projects.find(p => p.status !== "Proposal") || {}).id || "" };
@@ -535,16 +564,18 @@ function collectionForm(c) {
   <form id="kf" class="fg">
     <label class="f wide" for="k-proj">Project<select id="k-proj" name="projectId" required>${S.projects.filter(x => x.status !== "Proposal").map(x => `<option value="${x.id}" ${x.id === c.projectId ? "selected" : ""}>${esc(x.name)}${x.client ? " · " + esc(x.client) : ""}</option>`).join("")}</select></label>
     <label class="f" for="k-date">Date received<input id="k-date" name="date" type="date" required value="${esc(c.date)}"></label>
-    <label class="f" for="k-amt">Amount (₱)<input id="k-amt" name="amount" type="number" min="0" step="0.01" required value="${c.amount || ""}"></label>
+    <label class="f" for="k-amt">Amount applied to contract (₱)<input id="k-amt" name="amount" type="number" min="0" step="0.01" required value="${c.amount || ""}"></label>
     <label class="f" for="k-stage">Payment for<select id="k-stage" name="stage">${["Design", "Construction"].map(x => `<option ${x === (c.stage === "Design" ? "Design" : "Construction") ? "selected" : ""}>${x}</option>`).join("")}</select></label>
     <label class="f" for="k-type">Type<select id="k-type" name="type">${PAY_TYPES.map(x => `<option ${x === c.type ? "selected" : ""}>${x}</option>`).join("")}</select></label>
     <label class="f" for="k-ref">Reference (OR, check or transfer no.)<input id="k-ref" name="reference" value="${esc(c.reference)}"></label>
     <label class="f" for="k-mode">Paid via<select id="k-mode" name="mode">${["Bank transfer", "Check", "Cash", "GCash", "Other"].map(x => `<option ${x === c.mode ? "selected" : ""}>${x}</option>`).join("")}</select></label>
     <label class="f wide" for="k-notes">Notes<input id="k-notes" name="notes" placeholder="e.g. 2nd progress billing, 40% accomplishment" value="${esc(c.notes)}"></label>
+    ${taxFields("k", c.vatOn != null ? c.vatOn : +c.vat > 0, c.whtOn != null ? c.whtOn : +c.wht > 0, true)}
   </form>
   ${f && f.contract ? `<p class="small muted">${esc(p.name)}: collected ${peso(f.collected)} of ${peso(f.contract)}. Balance ${peso(f.receivable)}.</p>` : ""}
   <div class="row end"><div>${c.id ? `<button class="btn danger" data-a="del-col" data-id="${c.id}">Delete entry</button>` : ""}</div>
   <div class="row"><button class="btn" data-a="close">Cancel</button><button class="btn primary" data-a="save-col" data-id="${c.id || ""}">Save</button></div></div>`);
+  taxRefresh("k", "k-amt");
 }
 
 function vProfit() {
@@ -694,6 +725,7 @@ document.addEventListener("click", async ev => {
   else if (a === "save-col") {
     const f = document.getElementById("kf"); if (!f.reportValidity()) return;
     const d = formData("kf"); d.amount = +d.amount || 0;
+    const tx = taxOf(d.amount, document.getElementById("k-vat").checked, document.getElementById("k-wht").checked); d.vat = tx.vat; d.wht = tx.wht;
     el.disabled = true; if (await write("collections/" + (id || newId("k")), d)) { closeModal(); toast("Collection recorded"); if (d.date) S.colYear = +d.date.slice(0, 4); if (typeof markPayingPaid === "function") await markPayingPaid(); } el.disabled = false;
   }
   else if (a === "del-project" || a === "del-cost" || a === "del-col") {
