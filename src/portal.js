@@ -175,6 +175,12 @@ function vRunning() {
   const byCat = {}; list.forEach(c => { const k = (c.stage === "Design" ? "Design · " : "") + c.category; byCat[k] = (byCat[k] || 0) + c.amount; });
   const monthTotal = list.reduce((a, c) => a + c.amount, 0);
   const recv = S.petty.filter(p => owner ? p.employeeId === who : true);
+  // running cost per project: one card each, click to see only that project
+  const mineOf = c => owner ? c.createdBy === who : true;
+  const projIds = [...new Set([...(owner ? [] : S.projects.filter(p => p.status !== "Proposal").map(p => p.id)), ...src.filter(mineOf).map(c => c.projectId)])].filter(Boolean);
+  const projCards = projIds.map(id => { const cs = src.filter(c => c.projectId === id && mineOf(c)), mo = cs.filter(c => (c.date || "").startsWith(m));
+    return { id, month: mo.reduce((a, c) => a + c.amount, 0), n: mo.length, all: cs.reduce((a, c) => a + c.amount, 0), last: cs.map(c => c.date || "").sort().pop() }; })
+    .sort((a, b) => b.month - a.month || b.all - a.all);
   return `
   <div class="head"><div>${owner ? `<a href="#petty" class="small">← Petty cash</a>` : ""}<h1>Running cost${other ? " · " + esc(nameOf(who)) : ""}</h1><p class="sub">${other ? `${esc(nameOf(who))}'s petty cash, expenses and out of pocket, as they see it.` : "Log every expense on site by category. Petty cash on hand is what you received less what you spent from it, after paying back out of pocket expenses."}</p></div>
   <div class="row">${owner && emps.length ? `<select id="rm-emp" aria-label="Employee"><option value="${ME.id}" ${who === ME.id ? "selected" : ""}>Me</option>${emps.map(p => `<option value="${p.id}" ${p.id === who ? "selected" : ""}>${esc(p.full_name || p.email)}</option>`).join("")}</select>` : ""}
@@ -185,18 +191,23 @@ function vRunning() {
     <div class="tile hi"><span class="k">Cash on hand</span><span class="v ${t.hand < 0 ? "neg" : ""}">${peso(t.hand)}</span><span class="h">${t.hand < 0 ? "spent more than received" : t.settled ? `after paying back ${peso(t.settled)} out of pocket` : "petty cash left"}</span></div>
     <div class="tile"><span class="k">Out of pocket owed</span><span class="v">${peso(t.oop)}</span><span class="h">${t.oopTotal ? (t.oop ? `to be reimbursed to you${t.settled ? ` · ${peso(t.settled)} settled from petty cash` : ""}` : `all ${peso(t.oopTotal)} settled from petty cash`) : "nothing owed"}</span></div>
   </div>
+  ${projCards.length > 1 || (projCards.length && S.runPid) ? `<h3 class="sec">Running cost per project <span class="small muted" style="font-weight:400;text-transform:none;letter-spacing:0">${onlyMine && team ? "your expenses" : team ? "everyone's expenses on your projects" : "expenses"} · click a project to see only its costs</span></h3>
+  <div class="runproj">
+    <button type="button" class="rpc ${!S.runPid ? "on" : ""}" data-a="run-pid" data-id=""><span class="rpn">All projects</span><b>${peso(projCards.reduce((a, x) => a + x.month, 0))}</b><span class="small muted">${MONTHS[+m.slice(5) - 1]} · ${peso(projCards.reduce((a, x) => a + x.all, 0))} to date</span></button>
+    ${projCards.map(x => `<button type="button" class="rpc ${S.runPid === x.id ? "on" : ""}" data-a="run-pid" data-id="${x.id}"><span class="rpn">${esc(projName(x.id))}</span><b>${peso(x.month)}</b><span class="small muted">${MONTHS[+m.slice(5) - 1]}${x.n ? ` · ${x.n} item${x.n > 1 ? "s" : ""}` : ""}</span><span class="small muted">${peso(x.all)} to date${x.last ? ` · last ${fmtD(x.last)}` : ""}</span></button>`).join("")}
+  </div>` : ""}
   <div class="two">
-    <div class="card scroll"><div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><h2>${onlyMine && team ? "My expenses" : "Expenses"} for ${MONTHS[+m.slice(5) - 1]} ${m.slice(0, 4)}</h2>
+    <div class="card scroll"><div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><h2>${onlyMine && team ? "My expenses" : "Expenses"}${S.runPid ? " · " + esc(projName(S.runPid)) : ""} for ${MONTHS[+m.slice(5) - 1]} ${m.slice(0, 4)}</h2>
         <div class="row" style="gap:8px">${team ? `<select id="rm-who" aria-label="Whose costs"><option value="">Everyone on my projects</option><option value="mine" ${S.runMine ? "selected" : ""}>Only mine</option></select>` : ""}
         ${pids.length > 1 ? `<select id="rm-p" aria-label="Project"><option value="">All projects</option>${pids.map(x => `<option value="${x}" ${x === S.runPid ? "selected" : ""}>${esc(projName(x))}</option>`).join("")}</select>` : ""}
         <input type="month" id="rm" value="${m}" data-local="runMonth" aria-label="Month"></div></div>
-      ${list.length ? `<table><thead><tr><th>Date</th><th>Project</th><th>Category</th><th>Description</th>${team && !S.runMine ? "<th>Logged by</th>" : ""}<th>Paid from</th><th class="num">Amount</th></tr></thead><tbody>
-      ${list.map(c => { const canEdit = !other && !c.reimbursed && (!team || c.createdBy === ME.id); return `<tr class="${canEdit ? "click" : ""}" ${canEdit ? `data-a="edit-exp" data-id="${c.id}"` : ""}><td class="small">${fmtD(c.date)}</td><td>${esc(projName(c.projectId))}</td><td class="small">${c.stage === "Design" ? `<span class="chip">Design</span> ` : ""}${esc(c.category)}</td><td class="small">${esc(c.description)}${c.receiptNo || c.salesInvoice ? `<div class="muted">${c.receiptNo ? "Receipt " + esc(c.receiptNo) : ""}${c.salesInvoice ? ` <span class="chip Ongoing">SI</span>` : ""}</div>` : ""}</td>${team && !S.runMine ? `<td class="small">${esc(whoName(c.createdBy))}</td>` : ""}
+      ${list.length ? `<table><thead><tr><th>Date</th>${S.runPid ? "" : "<th>Project</th>"}<th>Category</th><th>Description</th>${team && !S.runMine ? "<th>Logged by</th>" : ""}<th>Paid from</th><th class="num">Amount</th></tr></thead><tbody>
+      ${list.map(c => { const canEdit = !other && !c.reimbursed && (!team || c.createdBy === ME.id); return `<tr class="${canEdit ? "click" : ""}" ${canEdit ? `data-a="edit-exp" data-id="${c.id}"` : ""}><td class="small">${fmtD(c.date)}</td>${S.runPid ? "" : `<td>${esc(projName(c.projectId))}</td>`}<td class="small">${c.stage === "Design" ? `<span class="chip">Design</span> ` : ""}${esc(c.category)}</td><td class="small">${esc(c.description)}${c.receiptNo || c.salesInvoice ? `<div class="muted">${c.receiptNo ? "Receipt " + esc(c.receiptNo) : ""}${c.salesInvoice ? ` <span class="chip Ongoing">SI</span>` : ""}</div>` : ""}</td>${team && !S.runMine ? `<td class="small">${esc(whoName(c.createdBy))}</td>` : ""}
         <td class="small">${PAID[c.paidFrom] || ""}${c.paidFrom === "out_of_pocket" && c.createdBy === who ? oopStatus(c, t) : c.paidFrom === "out_of_pocket" || (c.paidFrom === "client" && IS("owner") && (S.projects.find(x => x.id === c.projectId) || {}).contractType !== "cost_plus") ? (c.reimbursed ? ` <span class="chip Ongoing">Reimbursed</span>` : ` <span class="chip Proposal">Pending</span>`) : ""}</td><td class="num">${peso(c.amount)}</td></tr>`; }).join("")}
-      </tbody><tfoot><tr><td colspan="${team && !S.runMine ? 6 : 5}">Total</td><td class="num">${peso(monthTotal)}</td></tr></tfoot></table>` : `<div class="empty">No expenses logged this month.</div>`}
+      </tbody><tfoot><tr><td colspan="${(team && !S.runMine ? 6 : 5) - (S.runPid ? 1 : 0)}">Total</td><td class="num">${peso(monthTotal)}</td></tr></tfoot></table>` : `<div class="empty">No expenses logged this month.</div>`}
     </div>
     <div style="display:flex;flex-direction:column;gap:16px">
-      <div class="card"><h2>By category this month</h2>${Object.keys(byCat).length ? `<table><tbody>${Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${peso(v)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">Nothing yet.</div>`}</div>
+      <div class="card"><h2>By category this month${S.runPid ? `<span class="small muted" style="font-weight:400"> · ${esc(projName(S.runPid))}</span>` : ""}</h2>${Object.keys(byCat).length ? `<table><tbody>${Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${peso(v)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">Nothing yet.</div>`}</div>
       <div class="card"><h2>Petty cash received</h2>${recv.length ? `<table><tbody>${recv.slice(0, 12).map(p => `<tr class="click" data-a="edit-petty" data-id="${p.id}"><td class="small">${fmtD(p.date)}</td><td class="small">${esc(p.note || (p.projectId ? projName(p.projectId) : ""))}</td><td class="num">${peso(p.amount)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">No petty cash recorded yet.</div>`}</div>
     </div>
   </div>`;
@@ -664,6 +675,7 @@ addEventListener("afterprint", queueFit);
 
 document.addEventListener("change", e => { if (e.target.id === "rm-who") { S.runMine = e.target.value === "mine"; render(); } else if (e.target.id === "rm-p") { S.runPid = e.target.value; render(); } });
 
+document.addEventListener("click", e => { const el = e.target.closest && e.target.closest("[data-a=run-pid]"); if (!el) return; e.preventDefault(); S.runPid = el.dataset.id || ""; render(); });
 document.addEventListener("click", e => { const el = e.target.closest && e.target.closest("[data-a=open-run]"); if (!el) return; e.preventDefault(); S.runEmp = el.dataset.id; S.runMine = false; location.hash = "running"; render(); window.scrollTo(0, 0); });
 document.addEventListener("change", e => { if (e.target.id === "rm-emp") { S.runEmp = e.target.value; render(); } });
 
