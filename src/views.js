@@ -109,11 +109,12 @@ function fin(p) {
   const contract = +p.contract || 0, est = +p.estCost || 0, actual = stageCost(p.id, "Construction"), designActual = stageCost(p.id, "Design"), collected = colOf(p.id) || +p.collected || 0, collectedD = colOf(p.id, "Design"), collectedC = colOf(p.id, "Construction");
   const designC = +p.designContract || 0, constrC = p.constructionContract != null && p.constructionContract !== "" ? +p.constructionContract || 0 : Math.max(0, contract - designC);
   const designBudget = +p.designCost || 0, designBasis = designBudget || designActual;
-  const designProfit = designC - designBasis, constrProfit = constrC - est;
-  const projCost = est + designBasis;
-  const profit = contract - est, ok = est > 0 && contract > 0;
-  const spent = actual + designActual, runConstr = est - spent, runDesign = 0;
-  let running = est - spent, actualProfit = profit + running, receivable = contract - collected;
+  // direct cost = every cost logged on the project; the typed in figures are only budgets
+  const designProfit = designC - designActual, constrProfit = constrC - actual;
+  const spent = actual + designActual, projCost = spent, runConstr = est - spent, runDesign = 0;
+  const profit = contract - spent, ok = contract > 0;
+  const projected = contract - est - designBudget, projOk = contract > 0 && est > 0; // what you'd make if you spend exactly the budget
+  let running = est - spent, actualProfit = profit, receivable = contract - collected;
   const cp = p.contractType === "cost_plus", k = (+p.feePct || 0) / 100;
   const cpAll = cp && !designC; // cost plus without a design contract: every logged cost is a direct cost
   const noFeeC = cp ? S.costs.filter(c => c.projectId === p.id && (cpAll || c.stage !== "Design") && NO_FEE_CATS.includes(c.category)).reduce((a, c) => a + c.amount, 0) : 0;
@@ -121,9 +122,10 @@ function fin(p) {
   if (cp) { // cost plus: client pays every direct cost plus the PM fee, so the fee is the construction profit
     const r2 = v => Math.round(v * 100) / 100, cpPlan = r2(est * (1 + k)), cpContract = r2(designC + cpPlan);
     actualProfit = r2(designC + cpActual + fee - spent); receivable = r2(designC + cpActual + fee - collected);
-    return { contract: cpContract, designC, constrC: cpPlan, est, actual, designActual, designBudget, designBasis, designProfit, constrProfit: est * k, spent, ok: est > 0, runConstr: est - spent, runDesign, running, actualProfit, collected, collectedD, collectedC, projCost, profit: r2(cpContract - est), margin: cpContract ? (cpContract - est) / cpContract : null, receivable, costPlus: true, feePct: +p.feePct || 0, fee: r2(fee) };
+    const billed = r2(designC + cpActual + fee);
+    return { contract: cpContract, designC, constrC: cpPlan, est, actual, designActual, designBudget, designBasis, designProfit: cpAll ? 0 : r2(designC - designActual), constrProfit: r2(fee), spent, ok: cpContract > 0 || spent > 0, runConstr: est - spent, runDesign, running, actualProfit, collected, collectedD, collectedC, projCost, profit: actualProfit, margin: billed ? actualProfit / billed : null, projected: r2(designC - designBudget + est * k), projOk: est > 0, receivable, costPlus: true, feePct: +p.feePct || 0, fee: r2(fee) };
   }
-  return { contract, designC, constrC, est, actual, designActual, designBudget, designBasis, designProfit, constrProfit, spent, ok, runConstr, runDesign, running, actualProfit, collected, collectedD, collectedC, projCost, profit, margin: contract ? profit / contract : null, receivable };
+  return { contract, designC, constrC, est, actual, designActual, designBudget, designBasis, designProfit, constrProfit, spent, ok, runConstr, runDesign, running, actualProfit, collected, collectedD, collectedC, projCost, profit, margin: contract ? profit / contract : null, projected, projOk, receivable };
 }
 function isLate(p) { const e = parseD(p.endDate); return e && e < today() && p.status !== "Completed"; }
 function chip(st) { return `<span class="chip ${esc(String(st || "").replace(/\s/g, ""))}">${esc(st || "—")}</span>`; }
@@ -154,8 +156,7 @@ function alerts() {
     else if (f.est && p.status === "Ongoing" && f.actual > f.est * ((+p.progress || 0) / 100) * 1.1 && f.actual > 0) out.push({ t: "warn", p, m: `Spending (${Math.round(f.actual / f.est * 100)}% of budget) is ahead of progress (${+p.progress || 0}%).` });
     if (f.designBudget && f.designActual > f.designBudget) out.push({ t: "bad", p, m: `Design spending ${peso(f.designActual)} is over the ${peso(f.designBudget)} design cost by ${peso(f.designActual - f.designBudget)}.` });
     if (p.status === "Unconfirmed") out.push({ t: "info", p, m: "Status needs confirming." });
-    if (ACTIVE.has(p.status) && f.contract && !f.est) out.push({ t: "warn", p, m: "No computed direct cost yet, so protected profit isn't shown." });
-    if (ACTIVE.has(p.status) && !f.contract) out.push({ t: "warn", p, m: "No contract amount yet, so profit can't be projected." });
+    if (ACTIVE.has(p.status) && !f.contract) out.push({ t: "warn", p, m: "No contract amount yet, so profit can't be worked out." });
     if (ACTIVE.has(p.status) && !p.endDate) out.push({ t: "info", p, m: `No target completion date. Capacity assumes ${S.settings.assumedMonths} months.` });
     if (p.status === "Ongoing" && !p.phase) out.push({ t: "info", p, m: "Current phase not set." });
   }
@@ -191,8 +192,8 @@ function vOverview() {
     <div class="tile"><span class="k">Ongoing</span><span class="v">${ongoing.length}</span><span class="h">${act.length - ongoing.length} onboarded, not yet started</span></div>
     <div class="tile hi"><span class="k">Next open slot</span><span class="v">${slot === null ? "None in 6 yrs" : qLabel(slot)}</span><span class="h">for a ${S.dur} month project · ${S.settings.capacity} clients per cycle</span></div>
     <div class="tile"><span class="k">Active contract value</span><span class="v">${pesoS(totContract)}</span><span class="h">onboarded + ongoing</span></div>
-    <div class="tile"><span class="k">Protected profit</span><span class="v ${totProfit < 0 ? "neg" : ""}">${withDC.length ? pesoS(totProfit) : "–"}</span><span class="h">${withDC.length ? Math.round(totProfit / dcContract * 100) + "% margin · " + withDC.length + " of " + act.length + " projects with direct cost" : "enter direct costs to compute"}</span></div>
-    <div class="tile"><span class="k">Total running budget</span><span class="v ${totRunning < 0 ? "neg" : ""}">${totBudget ? pesoS(totRunning) : "–"}</span><span class="h">${totBudget ? pesoS(totBudget) + " direct cost less " + pesoS(spentDC) + " spent" : "enter direct costs to compute"}</span></div>
+    <div class="tile"><span class="k">Profit to date</span><span class="v ${totProfit < 0 ? "neg" : ""}">${withDC.length ? pesoS(totProfit) : "–"}</span><span class="h">${withDC.length ? `Design ${pesoS(withDC.reduce((a, p) => a + fin(p).designProfit, 0))} · Construction ${pesoS(withDC.reduce((a, p) => a + fin(p).constrProfit, 0))} · contract less logged costs` : "add contract amounts to compute"}</span></div>
+    <div class="tile"><span class="k">Budget left</span><span class="v ${totRunning < 0 ? "neg" : ""}">${totBudget ? pesoS(totRunning) : "–"}</span><span class="h">${totBudget ? pesoS(totBudget) + " budget less " + pesoS(spentDC) + " logged" : "set budgets in each project to track"}</span></div>
     <div class="tile hi"><span class="k">Total budget at hand</span><span class="v ${atHand < 0 ? "neg" : ""}">${pesoS(atHand)}</span><span class="h">${pesoS(totCollected)} collected less ${pesoS(totSpent)} spent</span></div>
     <div class="tile"><span class="k">Collected in ${MONTHS[new Date().getMonth()]}</span><span class="v">${pesoS(S.collections.filter(c => (c.date || "").startsWith(mNow)).reduce((a, c) => a + (+c.amount || 0), 0))}</span><span class="h">${pesoS(act.reduce((a, p) => a + fin(p).receivable, 0))} still to collect</span></div>
     <div class="tile"><span class="k">Spent in ${MONTHS[new Date().getMonth()]}</span><span class="v">${pesoS(spentMonth)}</span><span class="h">${S.costs.filter(c => (c.date || "").startsWith(mNow)).length} cost entries</span></div>
@@ -224,7 +225,7 @@ function progressPanel() {
       <div class="pn"><b data-a="edit" data-id="${p.id}">${esc(p.name)}</b><span class="small muted">${esc(p.scope || p.client || "")}</span>
         <div class="row" style="gap:6px;margin-top:6px">${chip(p.status)}<span class="small">Now in <b>${esc(phaseName(p, d.phase) || "not set")}</b></span></div>
         ${(() => { const cs = currentStage(p); return `<div class="ovr"><b>${cs.pct}%</b><span class="small muted">${esc(cs.name || "Current stage")} progress</span></div><div class="bar" style="height:8px"><i style="width:${cs.pct}%"></i></div>`; })()}
-        ${ROLE !== "owner" ? "" : `<dl class="money"><dt>Design contract</dt><dd>${f.designC ? peso(f.designC) : "–"}</dd><dt>Design cost${f.designBudget ? "" : " (actual)"}</dt><dd>${f.designBasis ? peso(f.designBasis) : "–"}</dd><dt>Construction contract</dt><dd>${f.constrC ? peso(f.constrC) : "–"}</dd><dt>Direct cost</dt><dd>${f.est ? peso(f.est) : "–"}</dd><dt><b>Total contract</b></dt><dd><b>${f.contract ? peso(f.contract) : "–"}</b></dd><dt>Protected profit</dt><dd class="${f.ok ? (f.profit < 0 ? "neg" : "pos") : ""}">${f.ok ? peso(f.profit) : `<span class="small muted">set direct cost</span>`}</dd><dt>Running budget</dt><dd class="${f.running < 0 ? "neg" : ""}">${f.est ? peso(f.running) : "–"}</dd><dt>Budget at hand</dt><dd class="${f.collected - f.actual - f.designActual < 0 ? "neg" : ""}">${f.collected || f.actual || f.designActual ? peso(f.collected - f.actual - f.designActual) : "–"}</dd><dt><b>Actual profit</b></dt><dd class="${p.status === "Completed" && f.contract ? (f.actualProfit < 0 ? "neg" : "pos") : "muted"}">${p.status === "Completed" && f.contract ? `<b>${peso(f.actualProfit)}</b>` : `<span class="small">at completion</span>`}</dd></dl>`}
+        ${ROLE !== "owner" ? "" : `<dl class="money"><dt>Design contract</dt><dd>${f.designC ? peso(f.designC) : "–"}</dd><dt>Design direct cost</dt><dd>${f.designActual ? peso(f.designActual) : "–"}</dd><dt>Design profit</dt><dd class="${f.designC ? (f.designProfit < 0 ? "neg" : "pos") : ""}">${f.designC ? peso(f.designProfit) : "–"}</dd><dt>Construction contract</dt><dd>${f.constrC ? peso(f.constrC) : "–"}</dd><dt>Construction direct cost</dt><dd>${f.actual ? peso(f.actual) : "–"}</dd><dt>Construction profit</dt><dd class="${f.constrC || f.costPlus ? (f.constrProfit < 0 ? "neg" : "pos") : ""}">${f.constrC || f.costPlus ? peso(f.constrProfit) : "–"}</dd><dt><b>Total contract</b></dt><dd><b>${f.contract ? peso(f.contract) : "–"}</b></dd><dt><b>${p.status === "Completed" ? "Final profit" : "Profit to date"}</b></dt><dd class="${f.ok ? (f.profit < 0 ? "neg" : "pos") : ""}"><b>${f.ok ? peso(f.profit) : "–"}</b></dd><dt>Budget left</dt><dd class="${f.running < 0 ? "neg" : ""}">${f.est ? peso(f.running) : "–"}</dd><dt>Budget at hand</dt><dd class="${f.collected - f.actual - f.designActual < 0 ? "neg" : ""}">${f.collected || f.actual || f.designActual ? peso(f.collected - f.actual - f.designActual) : "–"}</dd></dl>`}
         <div class="meta">${mob ? `<span><b style="color:var(--ink)">Mobilizes</b> ${fmtD(p.mobilizationDate)}</span>` : p.startDate ? `<span>Started ${fmtD(p.startDate)}</span>` : ""}<span class="${isLate(p) ? "neg" : ""}">Target ${p.endDate ? fmtD(p.endDate) : "not set"}</span></div>
       </div>
       <div class="phstages">${journeyTracker(p)}${journey(p).map(s => `<div class="phgrp"><div class="phg"><b>${esc(s.name)}</b><span>${s.pct}%</span></div><div class="phs">${s.ph.map((ph, k) => { const v = phaseVal(p, ph); const key = p.id + "|" + ph; const idk = "ph-" + p.id + "-" + s.name.length + "-" + k; const its = itemsOf(p, ph), nm = phaseName(p, ph);
@@ -470,17 +471,17 @@ function vCosts() {
     if (!rows.length) return "";
     const col = i => rows.reduce((a, r) => a + r.months[i], 0);
     return `<div class="card scroll"><div><h2>Monthly cost by project, ${y}</h2><p class="small muted" style="margin:4px 0 0">Everything logged per project each month, design and construction stage together. Click a project to see only its costs on this page.</p></div>
-    <table class="cbp"><thead><tr><th>Project</th>${MONTHS.map(m => `<th class="num">${m}</th>`).join("")}<th class="num">${y}</th><th class="num">To date</th><th class="num">Direct cost</th><th class="num">Used</th></tr></thead><tbody>
+    <table class="cbp"><thead><tr><th>Project</th>${MONTHS.map(m => `<th class="num">${m}</th>`).join("")}<th class="num">${y}</th><th class="num">Direct cost to date</th><th class="num">Budget</th><th class="num">Of budget</th></tr></thead><tbody>
     ${rows.map(r => { const u = r.dc ? r.toDate / r.dc * 100 : null; return `<tr class="click ${S.costProject === r.p.id ? "sel" : ""}" data-a="cost-proj" data-id="${r.p.id}"><td><b>${esc(r.p.name)}</b><div class="small muted">${esc(r.p.status)}</div></td>
       ${r.months.map((v, i) => `<td class="num ${v ? "" : "muted"}">${v ? peso(v) : "–"}</td>`).join("")}<td class="num"><b>${peso(r.year)}</b></td><td class="num">${peso(r.toDate)}</td><td class="num">${r.dc ? peso(r.dc) : `<span class="muted">not set</span>`}</td>
       <td class="num ${u > 100 ? "neg" : ""}">${u === null ? "–" : Math.round(u) + "%"}</td></tr>`; }).join("")}
     </tbody><tfoot><tr><td>All projects</td>${MONTHS.map((m, i) => `<td class="num">${col(i) ? peso(col(i)) : "–"}</td>`).join("")}<td class="num">${peso(rows.reduce((a, r) => a + r.year, 0))}</td><td class="num">${peso(rows.reduce((a, r) => a + r.toDate, 0))}</td><td class="num">${peso(rows.reduce((a, r) => a + r.dc, 0))}</td><td></td></tr></tfoot></table>
     ${S.costProject ? `<p class="small" style="margin:8px 0 0">Showing only <b>${esc(projName(S.costProject))}</b> below. <a href="#" data-a="cost-proj" data-id="">Show all projects</a></p>` : ""}</div>`; })()}
-  <div class="card scroll"><div><h2>By month and category</h2><p class="small muted" style="margin:4px 0 0">% accomplishment = month construction cost ÷ computed direct cost × 100. Design stage costs are shown separately and don't count toward construction accomplishment. Direct cost base: ${direct ? peso(direct) : "not set yet (add it in each project)"}${S.costProject ? "" : " for all booked projects"}.</p></div>
+  <div class="card scroll"><div><h2>By month and category</h2><p class="small muted" style="margin:4px 0 0">% accomplishment = month construction cost ÷ construction budget × 100. Design stage costs are shown separately and don't count toward construction accomplishment. Budget base: ${direct ? peso(direct) : "not set yet (add it in each project)"}${S.costProject ? "" : " for all booked projects"}.</p></div>
   <table><thead><tr><th>Month</th><th class="num" style="color:var(--accent)">Design stage</th>${CATS.map(c => `<th class="num">${esc(c)}</th>`).join("")}<th class="num">Construction total</th><th class="num">% Accomp.</th><th class="num">Cumulative %</th></tr></thead><tbody>
   ${grid.map((r, i) => `<tr class="click" data-a="pick-month" data-m="${r.key}"><td><b>${r.m}</b></td><td class="num ${r.td ? "" : "muted"}">${r.td ? peso(r.td) : "–"}</td>${CATS.map(c => `<td class="num ${r.row[c] ? "" : "muted"}">${r.row[c] ? peso(r.row[c]) : "–"}</td>`).join("")}<td class="num"><b>${r.tc ? peso(r.tc) : "–"}</b></td><td class="num"><b>${r.tc ? fmtPct(pctOf(r.tc)) : "–"}</b></td><td class="num muted">${r.tc || cum[i] ? fmtPct(pctOf(cum[i])) : "–"}</td></tr>`).join("")}
   </tbody><tfoot><tr><td>${y}</td><td class="num">${peso(ytd)}</td>${CATS.map(c => `<td class="num">${peso(grid.reduce((a, r) => a + (r.row[c] || 0), 0))}</td>`).join("")}<td class="num">${peso(ytc)}</td><td class="num">${fmtPct(pctOf(ytc))}</td><td class="num">${fmtPct(pctOf(run))}</td></tr></tfoot></table></div>
-  <div class="card scroll"><div><h2>Monthly % accomplishment by project</h2><p class="small muted" style="margin:4px 0 0">Each cell is that month's construction cost ÷ the project's computed direct cost × 100. Hover a cell to see the peso amount.</p></div>
+  <div class="card scroll"><div><h2>Monthly % accomplishment by project</h2><p class="small muted" style="margin:4px 0 0">Each cell is that month's construction cost ÷ the project's construction budget × 100. Hover a cell to see the peso amount.</p></div>
   ${projRows.length ? `<table><thead><tr><th>Project</th><th class="num">Design cost ${y}</th><th class="num">Direct cost</th>${MONTHS.map(m => `<th class="num">${m}</th>`).join("")}<th class="num">${y}</th><th class="num">To date</th></tr></thead><tbody>
   ${projRows.map(r => `<tr><td><b class="click" data-a="edit" data-id="${r.p.id}" style="cursor:pointer">${esc(r.p.name)}</b></td><td class="num ${r.design ? "" : "muted"}">${r.design ? peso(r.design) : "–"}</td><td class="num">${r.dc ? peso(r.dc) : `<span class="muted">add</span>`}</td>
     ${r.months.map(v => { const pc = r.dc && v ? v / r.dc * 100 : null; return `<td class="pctcell ${pc ? "heat" : "muted"}" style="--h:${pc ? Math.min(60, 8 + pc * 2) : 0}%" title="${peso(v)}">${v ? (r.dc ? fmtPct(pc) : pesoS(v)) : "–"}</td>`; }).join("")}
@@ -600,31 +601,37 @@ function vProfit() {
   const book = list.filter(p => p.status !== "Proposal");
   const z = { dc: 0, cc: 0, db: 0, dp: 0, cp: 0, c: 0, e: 0, a: 0, da: 0, col: 0, p: 0, r: 0, ap: 0 };
   const T = book.reduce((t, p) => { const f = fin(p); t.dc += f.designC; t.cc += f.constrC; t.db += f.designBasis; t.dp += f.designProfit; t.cp += f.constrProfit; t.c += f.contract; t.e += f.est; t.a += f.actual; t.da += f.designActual; t.col += f.collected; if (f.ok) { t.p += f.profit; t.pc += f.contract; t.pn++; } if (f.est > 0) t.r += f.running; if (p.status === "Completed" || p.status === "Terminated") { t.ap += f.actualProfit; t.apc += f.contract; t.app += f.profit; t.n++; } return t; }, { ...z, apc: 0, app: 0, n: 0, pc: 0, pn: 0 });
-  const pipe = list.filter(p => p.status === "Proposal" && fin(p).ok).reduce((a, p) => a + fin(p).profit, 0);
+  const pipe = list.filter(p => p.status === "Proposal" && fin(p).projOk).reduce((a, p) => a + fin(p).projected, 0);
   const pm = (a, b) => b ? Math.round(a / b * 100) + "%" : "–";
-  const used = (p, f) => { if (!f.est) return `<span class="muted small">set direct cost</span>`; const u = f.spent / f.est * 100, pr = derive(p).progress;
-    return `<div class="ubar" title="Spent ${Math.round(u)}% of direct cost at ${pr}% progress"><div class="bar"><i style="width:${Math.min(100, u)}%;background:${u > 100 ? "var(--bad)" : u > pr + 10 ? "var(--warn)" : "var(--brand)"}"></i></div><s style="left:${Math.min(100, pr)}%"></s></div><span class="small muted">${Math.round(u)}% spent · ${pr}% done</span>`; };
+  const sign = v => v < 0 ? "neg" : "pos";
+  const used = (p, f) => { if (!f.est) return `<span class="muted small">no budget set</span>`; const u = f.spent / f.est * 100, pr = derive(p).progress;
+    return `<div class="ubar" title="Logged ${Math.round(u)}% of the budget at ${pr}% progress"><div class="bar"><i style="width:${Math.min(100, u)}%;background:${u > 100 ? "var(--bad)" : u > pr + 10 ? "var(--warn)" : "var(--brand)"}"></i></div><s style="left:${Math.min(100, pr)}%"></s></div><span class="small muted">${Math.round(u)}% of budget · ${pr}% done</span>`; };
+  const bk = book.filter(p => fin(p).ok), done = bk.filter(p => p.status === "Completed" || p.status === "Terminated");
+  const sum = (arr, k) => arr.reduce((a, p) => a + (fin(p)[k] || 0), 0);
+  const D = { c: sum(bk, "designC"), cost: sum(bk, "designActual"), p: sum(bk, "designProfit") }, C = { c: sum(bk, "constrC"), cost: sum(bk, "actual"), p: sum(bk, "constrProfit") };
+  const P = sum(bk, "profit"), PC = sum(bk, "contract"), DP = sum(done, "profit"), DC = sum(done, "contract");
   return `
-  <div class="head"><div><h1>Profit</h1><p class="sub">Protected profit = total contract cost minus computed direct cost. Running budget = direct cost minus actual costing (design and construction). Actual profit = protected profit + running budget, and it appears once a project is marked Completed.</p></div></div>
+  <div class="head"><div><h1>Profit</h1><p class="sub">Direct cost is everything logged on a project. Profit = contract less logged direct cost, shown for the design stage and the construction stage separately. For projects still running it is profit to date, and it goes down as more costs are logged; it is final once the project is completed. Budgets are optional and only used to watch spending.</p></div></div>
   <div class="grid-tiles">
     <div class="tile"><span class="k">Total contract (booked)</span><span class="v">${pesoS(T.c)}</span><span class="h">Design ${pesoS(T.dc)} · Construction ${pesoS(T.cc)}</span></div>
-    <div class="tile"><span class="k">Protected profit</span><span class="v ${T.p < 0 ? "neg" : ""}">${T.pn ? pesoS(T.p) : "–"}</span><span class="h">${T.pn ? pm(T.p, T.pc) + " margin · " + T.pn + " of " + book.length + " projects with direct cost" : "enter direct costs to compute"}</span></div>
-    <div class="tile"><span class="k">Running budget</span><span class="v ${T.r < 0 ? "neg" : ""}">${T.e ? pesoS(T.r) : "–"}</span><span class="h">${pesoS(T.e)} direct cost less ${pesoS(T.a + T.da)} spent</span></div>
-    <div class="tile hi"><span class="k">Actual profit</span><span class="v ${T.ap < 0 ? "neg" : ""}">${T.n ? pesoS(T.ap) : "–"}</span><span class="h">${T.n ? `${T.n} completed project${T.n > 1 ? "s" : ""} · ${pm(T.ap, T.apc)} margin vs ${pm(T.app, T.apc)} protected` : "shows once a project is completed"}</span></div>
-    <div class="tile"><span class="k">Pipeline profit</span><span class="v">${pipe ? pesoS(pipe) : "–"}</span><span class="h">if proposals sign</span></div>
+    <div class="tile hi"><span class="k">Profit to date</span><span class="v ${P < 0 ? "neg" : ""}">${bk.length ? pesoS(P) : "–"}</span><span class="h">${bk.length ? pm(P, PC) + " margin · " + pesoS(T.a + T.da) + " logged direct cost" : "add contract amounts to compute"}</span></div>
+    <div class="tile"><span class="k">Design stage profit</span><span class="v ${D.p < 0 ? "neg" : ""}">${D.c || D.cost ? pesoS(D.p) : "–"}</span><span class="h">${pesoS(D.c)} contracts less ${pesoS(D.cost)} logged · ${pm(D.p, D.c)}</span></div>
+    <div class="tile"><span class="k">Construction stage profit</span><span class="v ${C.p < 0 ? "neg" : ""}">${C.c || C.cost ? pesoS(C.p) : "–"}</span><span class="h">${pesoS(C.c)} contracts less ${pesoS(C.cost)} logged · ${pm(C.p, C.c)}</span></div>
+    <div class="tile"><span class="k">Completed projects</span><span class="v ${DP < 0 ? "neg" : ""}">${done.length ? pesoS(DP) : "–"}</span><span class="h">${done.length ? `final profit on ${done.length} project${done.length > 1 ? "s" : ""} · ${pm(DP, DC)} margin` : "shows once a project is completed"}</span></div>
+    <div class="tile"><span class="k">Pipeline profit</span><span class="v">${pipe ? pesoS(pipe) : "–"}</span><span class="h">if proposals sign and stay on budget</span></div>
   </div>
-  <div class="card scroll"><h2>Protected vs actual profit</h2><table><thead><tr><th>Project</th><th class="num">Total contract</th><th class="num">Direct cost</th><th class="num">Protected profit</th><th class="num">Actual costing</th><th class="num">Running budget</th><th class="num">Actual profit</th><th class="num">Margin</th><th>Budget used vs progress</th></tr></thead><tbody>
-  ${list.map(p => { const f = fin(p); const cc = f.est + f.designBasis; return `<tr class="click" data-a="edit" data-id="${p.id}"><td><b>${esc(p.name)}</b><div class="row" style="gap:6px;margin-top:3px">${chip(p.status)}</div></td>
-    <td class="num"><b>${f.contract ? peso(f.contract) : `<span class="muted">add</span>`}</b>${f.designC ? `<div class="small muted">D ${pesoS(f.designC)} · C ${pesoS(f.constrC)}</div>` : ""}</td>
-    <td class="num">${f.est ? peso(f.est) : "–"}</td>
-    <td class="num ${f.ok ? (f.profit < 0 ? "neg" : "pos") : ""}">${f.ok ? peso(f.profit) : `<span class="small muted">set direct cost</span>`}</td>
-    <td class="num">${f.actual ? peso(f.actual) : "–"}${f.designActual ? `<div class="small muted">+ design ${pesoS(f.designActual)}</div>` : ""}</td>
-    <td class="num ${f.running < 0 ? "neg" : ""}"><b>${f.est ? peso(f.running) : "–"}</b></td>
-    ${p.status === "Completed" || p.status === "Terminated" ? `<td class="num ${f.contract ? (f.actualProfit < 0 ? "neg" : "pos") : ""}"><b>${f.contract ? peso(f.actualProfit) : "–"}</b></td>
-    <td class="num small">${f.contract ? `${f.ok ? pm(f.profit, f.contract) + " → " : ""}<b>${pm(f.actualProfit, f.contract)}</b>` : "–"}</td>` : `<td class="num small muted">at completion</td><td class="num small">${f.ok ? pm(f.profit, f.contract) : "–"}</td>`}
-    <td style="min-width:170px">${used(p, f)}</td></tr>`; }).join("")}
-  </tbody><tfoot><tr><td>Booked total</td><td class="num">${peso(T.c)}</td><td class="num">${peso(T.e)}</td><td class="num">${T.pn ? peso(T.p) : "–"}</td><td class="num">${peso(T.a + T.da)}</td><td class="num">${T.e ? peso(T.r) : "–"}</td><td class="num">${T.n ? peso(T.ap) : "–"}</td><td class="num small">${T.pn ? pm(T.p, T.pc) : "–"}</td><td></td></tr></tfoot></table>
-  <p class="small muted">Actual profit shows only for completed projects, when the running budget is final. While work is ongoing, use the budget bar to check spending against progress: the dark tick marks % progress, and the bar turns amber when spending runs more than 10 points ahead of it and red when it goes over the direct cost.</p></div>`;
+  <div class="card scroll"><h2>Profit by project</h2><table><thead><tr><th>Project</th><th class="num">Design contract</th><th class="num">Design direct cost</th><th class="num">Design profit</th><th class="num">Construction contract</th><th class="num">Construction direct cost</th><th class="num">Construction profit</th><th class="num">Total profit</th><th class="num">Margin</th><th>Budget used vs progress</th></tr></thead><tbody>
+  ${list.map(p => { const f = fin(p), fin_ = p.status === "Completed" || p.status === "Terminated", prop = p.status === "Proposal";
+    return `<tr class="click" data-a="edit" data-id="${p.id}"><td><b>${esc(p.name)}</b><div class="row" style="gap:6px;margin-top:3px">${chip(p.status)}${fin_ ? `<span class="small muted">final</span>` : prop ? "" : `<span class="small muted">to date</span>`}</div></td>
+    <td class="num">${f.designC ? peso(f.designC) : "–"}</td><td class="num">${f.designActual ? peso(f.designActual) : "–"}</td>
+    <td class="num ${f.designC ? sign(f.designProfit) : ""}">${prop ? "–" : f.designC || f.designActual ? peso(f.designProfit) : "–"}</td>
+    <td class="num">${f.costPlus ? `<span class="small muted">cost plus</span>` : f.constrC ? peso(f.constrC) : "–"}</td><td class="num">${f.actual ? peso(f.actual) : "–"}</td>
+    <td class="num ${f.constrC || f.costPlus ? sign(f.constrProfit) : ""}">${prop ? "–" : f.constrC || f.actual || f.costPlus ? peso(f.constrProfit) : "–"}${f.costPlus ? `<div class="small muted">PM fee ${f.feePct}%</div>` : ""}</td>
+    <td class="num ${f.ok && !prop ? sign(f.profit) : ""}"><b>${prop ? (f.projOk ? `<span class="muted">${peso(f.projected)}</span>` : "–") : f.ok ? peso(f.profit) : `<span class="small muted">add contract</span>`}</b>${prop && f.projOk ? `<div class="small muted">if on budget</div>` : ""}</td>
+    <td class="num small">${prop ? (f.projOk && f.contract ? pm(f.projected, f.contract) : "–") : f.margin == null ? "–" : pm(f.profit, f.costPlus ? f.profit / f.margin : f.contract)}</td>
+    <td style="min-width:170px">${prop ? "" : used(p, f)}</td></tr>`; }).join("")}
+  </tbody><tfoot><tr><td>Booked total</td><td class="num">${peso(D.c)}</td><td class="num">${peso(D.cost)}</td><td class="num">${peso(D.p)}</td><td class="num">${peso(C.c)}</td><td class="num">${peso(C.cost)}</td><td class="num">${peso(C.p)}</td><td class="num">${peso(P)}</td><td class="num small">${pm(P, PC)}</td><td></td></tr></tfoot></table>
+  <p class="small muted">The budget bar compares logged cost with the project's budget: the dark tick marks % progress, the bar turns amber when spending runs more than 10 points ahead of progress, and red when it goes over the budget. Cost plus projects: construction profit is the PM fee earned on the costs logged so far.</p></div>`;
 }
 
 /* ---------- modals ---------- */
@@ -653,8 +660,8 @@ function projectForm(p) {
     <label class="f" for="f-dcon">Design contract cost (₱)<input id="f-dcon" name="designContract" type="number" min="0" step="0.01" value="${f0.designC || ""}"></label>
     <label class="f ls-only" for="f-ccon" ${cp ? "hidden" : ""}>Construction contract cost (₱)<input id="f-ccon" name="constructionContract" type="number" min="0" step="0.01" value="${cp ? "" : f0.constrC || ""}"></label>
     <p class="small muted cp-only wide" ${cp ? "" : "hidden"} style="margin:0">Cost plus: the client pays every construction cost you log, plus the PM fee. Enter the estimated direct cost below as the client's budget; the construction contract is computed as budget + fee. Clients see every construction cost under <b>Project Costs</b>.</p>`; })()}
-    <label class="f" for="f-dcost">Computed design cost (₱)<input id="f-dcost" name="designCost" type="number" min="0" step="0.01" value="${p.designCost || ""}" placeholder="${p.id && stageCost(p.id, "Design") ? "Actual so far " + peso(stageCost(p.id, "Design")) : ""}"></label>
-    <label class="f" for="f-est">Computed direct cost, construction (₱)<input id="f-est" name="estCost" type="number" min="0" step="0.01" value="${p.estCost || ""}"></label>
+    <label class="f" for="f-dcost">Design budget, optional (₱)<input id="f-dcost" name="designCost" type="number" min="0" step="0.01" value="${p.designCost || ""}" placeholder="${p.id && stageCost(p.id, "Design") ? "Actual so far " + peso(stageCost(p.id, "Design")) : ""}"></label>
+    <label class="f" for="f-est">Construction budget, estimated direct cost (₱)<input id="f-est" name="estCost" type="number" min="0" step="0.01" value="${p.estCost || ""}"></label>
     ${p.id ? `<div class="f" style="font-size:13px"><span class="muted" style="font-weight:600">Collected so far</span><b style="font:700 18px var(--display)">${peso(fin(p).collected)}</b><button type="button" class="btn sm" data-a="col-for" data-id="${p.id}">Record a collection</button></div>` : ""}
     <div class="calc" id="f-calc"></div>
     <div class="sec">Phases and items <span class="small muted" style="font-weight:400;text-transform:none;letter-spacing:0">rename, add or reorder phases; click ▸ to open a phase's checklist items. The small boxes are weights.</span> <button type="button" class="btn sm" data-a="w-reset" style="float:right">Default weights</button></div>
@@ -668,8 +675,8 @@ function projectForm(p) {
 }
 function updateCalc() {
   const box = document.getElementById("f-calc"); if (!box) return;
-  const dc = +document.getElementById("f-dcon").value || 0, cc = +document.getElementById("f-ccon").value || 0, c = dc + cc, e = +document.getElementById("f-est").value || 0, pr = c - e;
-  box.innerHTML = `<div><span>Total contract cost</span><b>${peso(c)}</b><span>Design ${pesoS(dc)} · Construction ${pesoS(cc)}</span></div><div><span>Computed direct cost</span><b>${peso(e)}</b></div><div><span>Protected profit</span>${c && e ? `<b class="${pr < 0 ? "neg" : "pos"}">${peso(pr)}</b><span>${Math.round(pr / c * 100)}% of contract</span>` : `<b class="muted">–</b><span>shows once contract and direct cost are entered</span>`}</div>`;
+  const dc = +document.getElementById("f-dcon").value || 0, cc = +document.getElementById("f-ccon").value || 0, c = dc + cc, e = +document.getElementById("f-est").value || 0, db = +document.getElementById("f-dcost").value || 0, pr = c - e - db;
+  box.innerHTML = `<div><span>Total contract cost</span><b>${peso(c)}</b><span>Design ${pesoS(dc)} · Construction ${pesoS(cc)}</span></div><div><span>Budget</span><b>${peso(e + db)}</b><span>direct cost = whatever you log</span></div><div><span>Profit if on budget</span>${c && e ? `<b class="${pr < 0 ? "neg" : "pos"}">${peso(pr)}</b><span>${Math.round(pr / c * 100)}% of contract</span>` : `<b class="muted">–</b><span>shows once contract and budget are entered</span>`}</div>`;
 }
 
 function receiptFields(c, pre) {
