@@ -68,8 +68,8 @@ async function paginate(doc) {
     const parent = target(chain, node.tagName === "TFOOT");
     parent.appendChild(node);
     if (fits()) { cur.used = true; if (node.tagName === "LI" && chain.length) chain[chain.length - 1].count++; return; }
+    const kids = pgSplittable(node); // measure its layout while it's still on the page
     node.remove();
-    const kids = pgSplittable(node);
     if (kids) { const tpl = pgShell(node); kids.forEach(k => place(k, chain.concat(tpl))); return; }
     if (cur.used) {
       const prev = cur;
