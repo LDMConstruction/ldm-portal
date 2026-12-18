@@ -13,9 +13,9 @@ const STATUSES = ["Proposal","Onboarded","Ongoing","On Hold","Completed","Termin
 const ACTIVE = new Set(["Onboarded","Ongoing"]);
 const RELEASE_PHASES = new Set(["Finishing","Punchlist","Occupancy Permit","Turnover"]);
 const CATS = ["Mobilization","Temporary Facilities","Materials","Labor","Subcontract","Equipment","Permitting Cost","Overhead Costs","Misc"];
-const DESIGN_CATS = ["Design Manpower","Consultants","Survey & Soil Test","Plans & Printing","Permitting Cost","Overhead Costs","Transportation","Misc"];
+const DESIGN_CATS = ["Consultation","Survey & Soil Test","Printing of Plans","Sign & Seal of Plans","Overhead Costs","Transportation","Misc"];
 const NO_FEE_CATS = ["Permitting Cost"]; // cost plus: permit fees are passed through without the PM fee
-const CAT_RENAME = { "Permits & Fees": "Permitting Cost", "Overhead": "Overhead Costs" }; // older names still stored on earlier costs
+const CAT_RENAME = { "Permits & Fees": "Permitting Cost", "Overhead": "Overhead Costs", "Consultants": "Consultation", "Plans & Printing": "Printing of Plans" }; // older names still stored on earlier costs
 const catName = c => CAT_RENAME[c] || c;
 const STAGES = ["Design","Construction"];
 const PAY_TYPES = ["Downpayment","Progress billing","Retention release","Final payment","Change order","Other"];
