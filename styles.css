@@ -250,7 +250,10 @@ svg text { fill: var(--muted); font: 11px var(--mono); }
   .app { grid-template-columns: 1fr; }
   aside { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; padding: 12px 16px; gap: 12px; }
   nav { flex-direction: row; flex-wrap: wrap; }
-  nav a .n, .side-foot { display: none; }
+  nav a .n { display: none; }
+  .side-foot { width: 100%; order: 9; margin: 0; padding-top: 8px; border-top: 1px solid var(--line); font-size: 13px; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+  .side-foot br { display: none; }
+  .side-foot a { font-weight: 600; }
   .two { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
