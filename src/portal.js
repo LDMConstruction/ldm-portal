@@ -431,9 +431,34 @@ function vTeam() {
 }
 
 /* ---------- client: my project ---------- */
+/* ---------- client: what needs their attention ---------- */
+// Reports a client has opened are remembered on their device, so new approved reports show a count until they read them.
+const seenKey = () => "ldm-seen-rep-" + ME.id;
+function seenReports() {
+  let v = null; try { v = JSON.parse(localStorage.getItem(seenKey()) || "null"); } catch (_) {}
+  if (!Array.isArray(v)) { // first time: only reports approved in the last 7 days count as new
+    const cut = Date.now() - 7 * 864e5;
+    v = S.reports.filter(r => r.status === "approved" && Date.parse(r.approved_at || r.submitted_at || 0) < cut).map(r => r.id);
+    try { localStorage.setItem(seenKey(), JSON.stringify(v)); } catch (_) {}
+  }
+  return new Set(v);
+}
+function markReportSeen(id) { if (!IS("client") || typeof PV !== "undefined" && PV) return; const s = seenReports(); if (s.has(id)) return; s.add(id); try { localStorage.setItem(seenKey(), JSON.stringify([...s])); } catch (_) {} }
+function newReports() { if (!IS("client")) return []; const s = seenReports(); return S.reports.filter(r => r.status === "approved" && !s.has(r.id)).sort((a, b) => (b.week_start || "").localeCompare(a.week_start || "")); }
+function attentionBox() {
+  const reps = newReports(), bills = S.billings.filter(b => b.status === "sent");
+  const pays = S.milestones.filter(m => m.status === "requested" && (typeof reqBal === "function" ? reqBal(m) : +m.amount) > 0);
+  const items = [
+    ...pays.map(m => { const over = m.due_date && parseD(m.due_date) < today(), amt = typeof reqBal === "function" ? reqBal(m) : +m.amount;
+      return `<li class="${over ? "over" : ""}"><span class="ai">₱</span><div><b>Payment ${over ? "overdue" : "due"}: ${esc(m.label)}</b><span class="small muted">${esc(projName(m.project_id))} · ${peso(amt)}${m.due_date ? ` · due ${fmtD(m.due_date)}` : ""}</span></div><a href="#" class="btn sm primary" data-a="mr-doc" data-id="${m.id}">View</a></li>`; }),
+    ...bills.map(b => `<li><span class="ai">✎</span><div><b>Progress billing ${esc(b.billing_no || "")} to review</b><span class="small muted">${esc(projName(b.project_id))}${b.amount_due ? ` · ${peso(b.amount_due)}` : ""} · please accept it or tell us what to correct</span></div><a href="#" class="btn sm primary" data-a="open-bill" data-id="${b.id}">Review</a></li>`),
+    ...reps.map(r => `<li><span class="ai">★</span><div><b>New weekly report</b><span class="small muted">${esc(projName(r.project_id))} · ${weekRange(r)}</span></div><a href="#" class="btn sm" data-a="open-report" data-id="${r.id}">Read</a></li>`)];
+  if (!items.length) return "";
+  return `<div class="card attn"><h2>Needs your attention <span class="n">${items.length}</span></h2><ul>${items.join("")}</ul></div>`;
+}
 function vHome() {
   if (!S.projects.length) return `<div class="empty">Your project isn't linked to this account yet. Please contact LDM Construction.</div>`;
-  return `<div class="head"><div><h1>Welcome${ME.full_name ? ", " + esc(ME.full_name.split(" ")[0]) : ""}</h1><p class="sub">Your project with LDM Construction at a glance.</p></div></div>` +
+  return `<div class="head"><div><h1>Welcome${ME.full_name ? ", " + esc(ME.full_name.split(" ")[0]) : ""}</h1><p class="sub">Your project with LDM Construction at a glance.</p></div></div>` + attentionBox() +
   S.projects.map(p => {
     const d = derive(p), ap = applicable(p), sm = S.summary.find(x => x.project_id === p.id) || {}, contract = num(sm.contract), paid = num(sm.paid);
     const pays = S.collections.filter(c => c.projectId === p.id).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
@@ -503,7 +528,7 @@ document.addEventListener("click", async ev => {
   }
   else if (a === "reimb") { el.disabled = true; try { await q(sb.from("costs").update({ reimbursed: true }).eq("id", id)); await loadAll(); render(); toast("Marked reimbursed"); } catch (e) { toast(friendly(e)); el.disabled = false; } }
   else if (a === "new-report") reportForm();
-  else if (a === "open-report") { take(); S.viewReport = id; location.hash = "report"; render(); }
+  else if (a === "open-report") { take(); S.viewReport = id; markReportSeen(id); location.hash = "report"; render(); }
   else if (a === "edit-report") { const r = S.reports.find(x => x.id === id); await loadPhotos(id).catch(() => {}); reportForm(r); }
   else if (a === "save-report") {
     el.disabled = true;
@@ -572,7 +597,7 @@ function navFolded() { try { return JSON.parse(localStorage.getItem(NAV_FOLD_KEY
 function setNavFolded(list) { try { localStorage.setItem(NAV_FOLD_KEY, JSON.stringify(list)); } catch (e) {} }
 function buildNav() {
   const shown = new Set(navList().map(x => x[0]));
-  const link = ([k, t]) => `<a href="#${k}" data-v="${k}">${t}${k === "reports" && IS("owner") ? ` <span class="n" id="n-rep"></span>` : ""}${k === "billing" ? ` <span class="n" id="n-bill"></span>` : ""}${k === "proposals" ? ` <span class="n" id="n-prop"></span>` : ""}</a>`;
+  const link = ([k, t]) => `<a href="#${k}" data-v="${k}">${t}${k === "reports" && (IS("owner") || IS("client")) ? ` <span class="n" id="n-rep"></span>` : ""}${k === "billing" ? ` <span class="n" id="n-bill"></span>` : ""}${k === "proposals" ? ` <span class="n" id="n-prop"></span>` : ""}</a>`;
   const groups = []; let g = { name: "", items: [] }; groups.push(g);
   (NAV[ROLE] || []).forEach(e => { if (e[0] === "#") { g = { name: e[1], items: [] }; groups.push(g); } else if (shown.has(e[0])) g.items.push(e); });
   const folded = navFolded();
@@ -586,9 +611,9 @@ function render() {
   const v = current();
   document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.v === v || (v === "report" && a.dataset.v === "reports") || ((v === "bill" || v === "payreq") && a.dataset.v === "billing") || (v === "proposal" && a.dataset.v === (IS("owner") ? "proposals" : "home"))));
   document.querySelectorAll("#nav .navg").forEach(g => { const has = !!g.querySelector("a.on"); g.classList.toggle("open-cur", has); });
-  const nr = document.getElementById("n-rep"); if (nr) nr.textContent = S.reports.filter(r => r.status === "submitted").length || "";
+  const nr = document.getElementById("n-rep"); if (nr) nr.textContent = (IS("client") ? newReports().length : S.reports.filter(r => r.status === "submitted").length) || "";
   const np = document.getElementById("n-prop"); if (np) np.textContent = S.proposals.filter(p => p.status === "accepted").length || "";
-  const nb = document.getElementById("n-bill"); if (nb) nb.textContent = (IS("client") ? S.billings.filter(b => b.status === "sent").length + S.milestones.filter(m => m.status === "requested").length : S.billings.filter(b => b.status === "disputed").length + openBillings().filter(b => b.status === "accepted").length) || "";
+  const nb = document.getElementById("n-bill"); if (nb) nb.textContent = (IS("client") ? S.billings.filter(b => b.status === "sent").length + S.milestones.filter(m => m.status === "requested" && (typeof reqBal === "function" ? reqBal(m) : 1) > 0).length : S.billings.filter(b => b.status === "disputed").length + openBillings().filter(b => b.status === "accepted").length) || "";
   if (!S.loaded) { document.getElementById("view").innerHTML = `<div class="empty">Loading…</div>`; return; }
   const focusId = document.activeElement && document.activeElement.id;
   document.getElementById("view").innerHTML = VIEWS[v]();

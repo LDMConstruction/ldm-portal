@@ -251,7 +251,7 @@ svg text { fill: var(--muted); font: 11px var(--mono); }
   main { min-width: 0; }
   aside { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; padding: 12px 16px; gap: 12px; }
   nav { flex-direction: row; flex-wrap: wrap; }
-  nav a .n { display: none; }
+  nav a .n:empty { display: none; }
   .side-foot { width: 100%; order: 9; margin: 0; padding-top: 8px; border-top: 1px solid var(--line); font-size: 13px; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
   .side-foot br { display: none; }
   .side-foot a { font-weight: 600; }
@@ -644,3 +644,20 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; } /* phones must 
 .pvm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
 .pvrow .btn { white-space: nowrap; }
 @media (max-width: 700px) { .pvrow { grid-template-columns: 1fr; } .pvrow .btn { justify-self: start; } }
+
+/* client: needs your attention */
+.attn { border-left: 4px solid var(--brand); }
+.attn h2 { display: flex; align-items: center; gap: 8px; }
+.attn h2 .n { font-size: 12px; }
+.attn ul { list-style: none; margin: 4px 0 0; padding: 0; }
+.attn li { display: grid; grid-template-columns: 30px 1fr auto; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.attn li:first-child { border-top: 0; }
+.attn li > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.attn .ai { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-soft); color: var(--brand); font-weight: 700; }
+.attn li.over .ai { background: #fde8e6; color: var(--bad); }
+.attn li.over b { color: var(--bad); }
+
+/* counts on the menu: a small pill when something is waiting */
+nav a .n:not(:empty) { display: inline-block; min-width: 18px; padding: 1px 6px; margin-left: 4px; border-radius: 999px; background: var(--brand); color: #fff; opacity: 1; font: 700 11px var(--mono); text-align: center; line-height: 16px; }
+.attn h2 .n { display: inline-block; min-width: 20px; padding: 1px 7px; border-radius: 999px; background: var(--brand); color: #fff; font: 700 12px var(--mono); text-align: center; }
+.attn a.btn { text-decoration: none; }
