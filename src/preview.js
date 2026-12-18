@@ -103,17 +103,14 @@ function vClientView() {
   const emps = pvEmployees();
   return `<div class="head"><div><h1>View as Client / Employee</h1><p class="sub">See a portal exactly as that person sees it. Read only: nothing you click in their view changes anything.</p></div></div>
   <h3 class="sec">Clients</h3>
-  <div class="card"><table><thead><tr><th>Project</th><th>Client account</th><th>Status</th><th></th></tr></thead><tbody>
-  ${live.map(p => { const w = pvClientName(p); return `<tr><td><b>${esc(p.name)}</b><div class="small muted">${esc(p.client || "")}</div></td>
-    <td class="small">${w.hasAccount ? esc(w.name) : `<span class="muted">Not linked yet</span>`}</td><td>${chip(p.status)}</td>
-    <td class="num"><button class="btn sm primary" data-a="pv-enter" data-id="${p.id}">View as client</button></td></tr>`; }).join("") || `<tr><td colspan="4" class="muted">No projects yet.</td></tr>`}
-  </tbody></table></div>
+  <div class="card pvlist">${live.map(p => { const w = pvClientName(p); return `<div class="pvrow"><div class="pvn"><b>${esc(p.name)}</b><span class="small muted">${esc(p.client || "")}</span></div>
+    <div class="pvm"><span class="small">${w.hasAccount ? `Account: ${esc(w.name)}` : `<span class="muted">No client account linked yet</span>`}</span>${chip(p.status)}</div>
+    <button class="btn sm primary" data-a="pv-enter" data-id="${p.id}">View as client</button></div>`; }).join("") || `<div class="empty">No projects yet.</div>`}</div>
   <h3 class="sec">Employees</h3>
-  <div class="card"><table><thead><tr><th>Employee</th><th>Assigned projects</th><th></th></tr></thead><tbody>
-  ${emps.map(u => { const ps = S.members.filter(m => m.user_id === u.id).map(m => projName(m.project_id)).filter(Boolean);
-    return `<tr><td><b>${esc(pvEmpName(u))}</b><div class="small muted">${esc(u.email || "")}</div></td><td class="small">${ps.length ? esc(ps.join(", ")) : `<span class="muted">None yet</span>`}</td>
-    <td class="num"><button class="btn sm primary" data-a="pv-emp" data-id="${u.id}">View as employee</button></td></tr>`; }).join("") || `<tr><td colspan="3" class="muted">No employee accounts yet. Give someone the Employee role in Team & Access.</td></tr>`}
-  </tbody></table></div>`;
+  <div class="card pvlist">${emps.map(u => { const ps = S.members.filter(m => m.user_id === u.id).map(m => projName(m.project_id)).filter(Boolean);
+    return `<div class="pvrow"><div class="pvn"><b>${esc(pvEmpName(u))}</b><span class="small muted">${esc(u.email || "")}</span></div>
+    <div class="pvm"><span class="small">${ps.length ? esc(ps.join(", ")) : `<span class="muted">No projects assigned yet</span>`}</span></div>
+    <button class="btn sm primary" data-a="pv-emp" data-id="${u.id}">View as employee</button></div>`; }).join("") || `<div class="empty">No employee accounts yet. Give someone the Employee role in Team & Access.</div>`}</div>`;
 }
 VIEWS.clientview = vClientView;
 

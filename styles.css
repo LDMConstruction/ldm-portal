@@ -247,7 +247,8 @@ svg text { fill: var(--muted); font: 11px var(--mono); }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12.5px; color: var(--muted); }
 .legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; background: var(--c); }
 @media (max-width: 900px) {
-  .app { grid-template-columns: 1fr; }
+  .app { grid-template-columns: minmax(0, 1fr); }
+  main { min-width: 0; }
   aside { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; padding: 12px 16px; gap: 12px; }
   nav { flex-direction: row; flex-wrap: wrap; }
   nav a .n { display: none; }
@@ -632,3 +633,12 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; } /* phones must 
 .rpc b { font: 600 18px var(--mono); }
 
 .cbp tr.sel td { background: var(--accent-soft); }
+
+/* view as client / employee: list that stacks on phones */
+.pvlist { padding: 4px 18px; }
+.pvrow { display: grid; grid-template-columns: minmax(180px, 1.2fr) minmax(0, 1.5fr) auto; gap: 8px 16px; align-items: center; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.pvrow:last-child { border-bottom: 0; }
+.pvn { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pvm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.pvrow .btn { white-space: nowrap; }
+@media (max-width: 700px) { .pvrow { grid-template-columns: 1fr; } .pvrow .btn { justify-self: start; } }
