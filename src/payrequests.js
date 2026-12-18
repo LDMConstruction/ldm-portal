@@ -4,7 +4,16 @@
    payments appear on the client's account, until they are recorded as paid.
    ================================================================ */
 const MSTAT = { scheduled: ["Scheduled", "OnHold"], requested: ["Requested", "Proposal"], paid: ["Paid", "Ongoing"] };
-function mchip(m) { const over = m.status === "requested" && m.due_date && parseD(m.due_date) < today(); return over ? `<span class="chip Unconfirmed">Overdue</span>` : `<span class="chip ${MSTAT[m.status || "scheduled"][1]}">${MSTAT[m.status || "scheduled"][0]}</span>`; }
+/* partial payments: collections recorded against a request (update-019 links them) */
+const reqPays = m => S.collections.filter(c => c.milestoneId === m.id);
+const reqPaidCash = m => reqPays(m).reduce((a, c) => a + colCash(c), 0);
+const reqPaidBase = m => reqPays(m).reduce((a, c) => a + (+c.amount || 0), 0);
+const reqBal = m => Math.max(0, Math.round((reqDue(m) - reqPaidCash(m)) * 100) / 100);   // what the client still has to send
+const reqPartial = m => m.status === "requested" && reqPaidCash(m) > 0;
+function mchip(m) { const over = m.status === "requested" && m.due_date && parseD(m.due_date) < today();
+  if (reqPartial(m)) return `<span class="chip ${over ? "Unconfirmed" : "Proposal"}">${over ? "Overdue · " : ""}Partly paid</span>`;
+  return over ? `<span class="chip Unconfirmed">Overdue</span>` : `<span class="chip ${MSTAT[m.status || "scheduled"][1]}">${MSTAT[m.status || "scheduled"][0]}</span>`; }
+const partNote = m => reqPartial(m) ? `<div class="small muted">${peso(reqPaidCash(m))} of ${peso(reqDue(m))} paid</div>` : "";
 /* Progress billings that are sent or accepted and not yet fully paid (payments recorded with reference "PB n"). */
 function billPaid(b) { return S.collections.filter(c => c.projectId === b.project_id && new RegExp(`\\bPB ${b.billing_no}\\b`).test(c.reference || "")).reduce((a, c) => a + c.amount, 0); }
 function openBillings(pid) { return (S.billings || []).filter(b => (!pid || b.project_id === pid) && ["sent", "accepted"].includes(b.status) && billPaid(b) < (+b.amount_due || 0) - 0.5); }
@@ -23,12 +32,12 @@ function vRequests() {
   <div class="head"><div><h1>Billing and payments</h1><p class="sub">Request payments from the schedule, send progress billings, and record what clients pay. Clients only see a payment once you request it, and a progress billing once you send it.</p></div>
   <div class="row"><button class="btn" data-a="new-bill">New progress billing</button><button class="btn primary" data-a="mr-new">New payment request</button></div></div>
   <div class="grid-tiles">
-    <div class="tile hi"><span class="k">Requested, unpaid</span><span class="v">${peso(req.reduce((a, m) => a + reqDue(m), 0) + billsDue)}</span><span class="h">${req.length} request${req.length === 1 ? "" : "s"}${bills.length ? ` and ${bills.length} accepted billing${bills.length === 1 ? "" : "s"}` : ""} with clients</span></div>
-    <div class="tile"><span class="k">Overdue</span><span class="v ${overdue.length ? "neg" : ""}">${overdue.length}</span><span class="h">${overdue.length ? peso(overdue.reduce((a, m) => a + reqDue(m), 0)) + " past due date" : "nothing past due"}</span></div>
+    <div class="tile hi"><span class="k">Requested, unpaid</span><span class="v">${peso(req.reduce((a, m) => a + reqBal(m), 0) + billsDue)}</span><span class="h">${req.length} request${req.length === 1 ? "" : "s"}${bills.length ? ` and ${bills.length} accepted billing${bills.length === 1 ? "" : "s"}` : ""} with clients</span></div>
+    <div class="tile"><span class="k">Overdue</span><span class="v ${overdue.length ? "neg" : ""}">${overdue.length}</span><span class="h">${overdue.length ? peso(overdue.reduce((a, m) => a + reqBal(m), 0)) + " past due date" : "nothing past due"}</span></div>
     <div class="tile"><span class="k">Paid this month</span><span class="v">${peso(paidMonth.reduce((a, m) => a + +m.amount, 0))}</span><span class="h">${paidMonth.length} request${paidMonth.length === 1 ? "" : "s"} settled</span></div>
   </div>
   ${req.length || bills.length ? `<div class="card scroll"><h2>Waiting for payment (${req.length + bills.length})</h2><table><thead><tr><th>Project</th><th>Payment</th><th>Due</th><th class="num">Amount</th><th>Status</th><th></th></tr></thead><tbody>
-    ${req.sort((a, b) => (a.due_date || "9").localeCompare(b.due_date || "9")).map(m => `<tr><td><b>${esc(projName(m.project_id))}</b></td><td class="small">${esc(m.label)}<div class="muted">${esc(m.milestone)}</div></td><td class="small">${m.due_date ? fmtD(m.due_date) : "—"}</td><td class="num">${peso(reqDue(m))}${m.vat || m.wht ? `<div class="small muted">${peso(m.amount)}${m.vat ? " + VAT" : ""}${m.wht ? " − WTH" : ""}</div>` : ""}</td><td>${mchip(m)}</td>
+    ${req.sort((a, b) => (a.due_date || "9").localeCompare(b.due_date || "9")).map(m => `<tr><td><b>${esc(projName(m.project_id))}</b></td><td class="small">${esc(m.label)}<div class="muted">${esc(m.milestone)}</div></td><td class="small">${m.due_date ? fmtD(m.due_date) : "—"}</td><td class="num">${peso(reqBal(m))}${reqPartial(m) ? partNote(m) : m.vat || m.wht ? `<div class="small muted">${peso(m.amount)}${m.vat ? " + VAT" : ""}${m.wht ? " − WTH" : ""}</div>` : ""}</td><td>${mchip(m)}</td>
       <td><div class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn sm primary" data-a="mr-pay" data-id="${m.id}">Record payment</button><button class="btn sm" data-a="mr-edit" data-id="${m.id}">Edit</button><button class="btn sm" data-a="mr-doc" data-id="${m.id}">Document</button><button class="btn sm danger" data-a="mr-del" data-id="${m.id}">Delete</button></div></td></tr>`).join("")}
     ${bills.map(b => `<tr><td><b>${esc(projName(b.project_id))}</b></td><td class="small">Progress Billing No. ${b.billing_no}<div class="muted">Accepted ${fmtD((b.responded_at || "").slice(0, 10))}${billPaid(b) ? ` · ${peso(billPaid(b))} received` : ""}</div></td><td class="small">—</td><td class="num">${peso(+b.amount_due - billPaid(b))}</td><td><span class="chip Ongoing">Accepted</span></td>
       <td><div class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn sm primary" data-a="pay-bill" data-id="${b.id}">Record payment</button><button class="btn sm" data-a="open-bill" data-id="${b.id}">Open</button></div></td></tr>`).join("")}</tbody></table></div>` : ""}
@@ -40,7 +49,7 @@ function vRequests() {
       <div class="row">${nx ? `<button class="btn sm primary" data-a="mr-request" data-id="${nx.id}">Request next: ${esc(nx.label)} (${peso(nx.amount)})</button>` : ""}<button class="btn sm" data-a="mr-new" data-pid="${p.id}">One-off request</button></div></div>
       ${ms.length ? `<table><thead><tr><th>Payment</th><th>Milestone</th><th class="num">Amount</th><th>Status</th><th></th></tr></thead><tbody>
       ${ms.map(m => `<tr><td class="small"><b>${esc(m.label)}</b>${+m.percent ? ` · ${+m.percent}%` : ""}<div class="muted">${esc(m.stage)}</div></td><td class="small">${esc(m.milestone)}${m.status === "requested" && m.due_date ? `<div class="muted">Due ${fmtD(m.due_date)}</div>` : ""}${m.status === "paid" && m.paid_at ? `<div class="muted">Paid ${fmtD(m.paid_at.slice(0, 10))}</div>` : ""}</td>
-        <td class="num">${peso(m.amount)}</td><td>${mchip(m)}</td><td><div class="row" style="gap:6px;flex-wrap:nowrap">
+        <td class="num">${peso(m.amount)}${reqPartial(m) ? `<div class="small muted">${peso(reqBal(m))} balance</div>` : ""}</td><td>${mchip(m)}</td><td><div class="row" style="gap:6px;flex-wrap:nowrap">
         ${(m.status || "scheduled") === "scheduled" ? `<button class="btn sm" data-a="mr-request" data-id="${m.id}">Request</button>` : ""}<button class="btn sm" data-a="mr-edit" data-id="${m.id}">Edit</button>
         ${m.status === "requested" ? `<button class="btn sm primary" data-a="mr-pay" data-id="${m.id}">Record payment</button><button class="btn sm" data-a="mr-doc" data-id="${m.id}">Document</button><button class="btn sm" data-a="mr-cancel" data-id="${m.id}">Cancel request</button>` : ""}
         ${m.status === "paid" ? `<button class="btn sm" data-a="mr-doc" data-id="${m.id}">Document</button><button class="btn sm" data-a="mr-unpay" data-id="${m.id}">Undo paid</button>` : ""}<button class="btn sm danger" data-a="mr-del" data-id="${m.id}" title="Delete this payment">Delete</button></div></td></tr>`).join("")}</tbody></table>` : `<div class="empty">No payment schedule. Use One-off request to bill this client.</div>`}</div>`; }).join("")}`;
@@ -81,10 +90,10 @@ function clientDueCard(p, noProposal) {
   const billHtml = bills.map(b => { const left = +b.amount_due - billPaid(b), review = b.status === "sent";
     return `<div class="due ${review ? "review" : ""}"><div><b>Progress Billing No. ${b.billing_no}</b><span class="small muted">${review ? "Waiting for your review. Please check and accept it." : `Accepted ${fmtD((b.responded_at || "").slice(0, 10))}`}</span>
       <a href="#" class="small" data-a="open-bill" data-id="${b.id}">${review ? "Review billing" : "View billing"}</a></div><div class="r"><b>${peso(left)}</b><span class="small muted">${review ? "after you accept" : "due now"}</span></div></div>`; }).join("");
-  const dueTotal = due.reduce((a, m) => a + reqDue(m), 0) + bills.filter(b => b.status === "accepted").reduce((a, b) => a + +b.amount_due - billPaid(b), 0);
+  const dueTotal = due.reduce((a, m) => a + reqBal(m), 0) + bills.filter(b => b.status === "accepted").reduce((a, b) => a + +b.amount_due - billPaid(b), 0);
   html += due.length || bills.length ? `<div class="duelist">${billHtml}` + (due.length ? due.map(m => { const over = m.due_date && parseD(m.due_date) < today();
       return `<div class="due ${over ? "over" : ""}"><div><b>${esc(m.label)}</b><span class="small muted">${esc(m.milestone)}</span>${m.request_note ? `<span class="small">${esc(m.request_note)}</span>` : ""}<a href="#" class="small" data-a="mr-doc" data-id="${m.id}">Download payment request</a></div>
-        <div class="r"><b>${peso(reqDue(m))}</b>${m.vat || m.wht ? `<span class="small muted">${peso(m.amount)}${m.vat ? " + 12% VAT" : ""}${m.wht ? " less 2% WTH" : ""}</span>` : ""}<span class="small ${over ? "neg" : "muted"}">${m.due_date ? (over ? "Overdue since " : "Due ") + fmtD(m.due_date) : ""}</span></div></div>`; }).join("") : "") +
+        <div class="r"><b>${peso(reqBal(m))}</b>${reqPartial(m) ? `<span class="small muted">balance · ${peso(reqPaidCash(m))} of ${peso(reqDue(m))} received</span>` : m.vat || m.wht ? `<span class="small muted">${peso(m.amount)}${m.vat ? " + 12% VAT" : ""}${m.wht ? " less 2% WTH" : ""}</span>` : ""}<span class="small ${over ? "neg" : "muted"}">${m.due_date ? (over ? "Overdue since " : "Due ") + fmtD(m.due_date) : ""}</span></div></div>`; }).join("") : "") +
       `<p class="small muted" style="margin:0">Total due now ${peso(dueTotal)}. Bank details are on each payment request document.</p></div>`
     : `<div class="empty">No payment due right now.</div>`;
   html += review.map(b => `<div class="answer" style="border-left-color:var(--warn);background:var(--warn-soft)"><b style="font-size:15px">Progress Billing No. ${b.billing_no} (${peso(b.amount_due)}) is waiting for your review.</b> Once you accept it, it shows here as a payment due. <a href="#" data-a="open-bill" data-id="${b.id}">Review billing</a></div>`).join("");
@@ -112,7 +121,7 @@ function vPayReq() {
   if (!m || (m.status || "scheduled") === "scheduled") return `<div class="empty">This payment request isn't available. <a href="#billing">Back to billing and payments</a></div>`;
   const p = S.projects.find(x => x.id === m.project_id) || {}, owner = IS("owner"), bank = reqBank(p);
   const no = `PR-${(m.requested_at || "").slice(0, 4) || new Date().getFullYear()}-${String(m.sort || 1).padStart(2, "0")}`;
-  const paidBefore = S.collections.filter(c => c.projectId === m.project_id && (m.stage === "Design" ? c.stage === "Design" : c.stage !== "Design") && (!m.paid_at || (c.date || "") < m.paid_at.slice(0, 10))).reduce((a, c) => a + c.amount, 0);
+  const paidBefore = S.collections.filter(c => c.projectId === m.project_id && (m.stage === "Design" ? c.stage === "Design" : c.stage !== "Design") && c.milestoneId !== m.id && (!m.paid_at || (c.date || "") < m.paid_at.slice(0, 10))).reduce((a, c) => a + c.amount, 0);
   const contract = reqContract(p, m.stage), over = m.status === "requested" && m.due_date && parseD(m.due_date) < today();
   return `
   <div class="head no-print"><div><a href="#billing" class="small">← Billing and payments</a><h1>Payment request ${esc(no)}</h1><div class="row" style="margin-top:6px">${mchip(m)}</div></div>
@@ -129,7 +138,9 @@ function vPayReq() {
       <tr><td><b>${esc(m.label)}</b>${m.milestone ? `<div>${esc(m.milestone)}</div>` : ""}${+m.percent ? `<div class="small">${+m.percent}% of the ${m.stage === "Design" ? "design" : "construction"} contract</div>` : ""}</td><td>${m.stage === "Design" ? "Design" : "Construction"}</td><td class="num">${peso(m.amount)}</td></tr>
     </tbody><tfoot>${m.vat || m.wht ? (() => { const t = taxOf(+m.amount, m.vat, m.wht);
       return `${m.vat ? `<tr><td colspan="2">Add 12% VAT</td><td class="num">${peso(t.vat)}</td></tr>` : ""}${m.wht ? `<tr><td colspan="2">Less 2% withholding tax (WTH)</td><td class="num">(${peso(t.wht)})</td></tr>` : ""}`; })() : ""}
-      <tr><td colspan="2"><b>Amount due</b></td><td class="num"><b>${peso(reqDue(m))}</b></td></tr></tfoot></table>
+      <tr><td colspan="2"><b>${reqPays(m).length ? "Total amount" : "Amount due"}</b></td><td class="num"><b>${peso(reqDue(m))}</b></td></tr>
+      ${reqPays(m).length ? `${reqPays(m).slice().sort((a, b) => (a.date || "").localeCompare(b.date || "")).map(c => `<tr><td colspan="2">Less payment received ${fmtD(c.date)}${c.reference ? ` (${esc(c.reference)})` : ""}</td><td class="num">(${peso(colCash(c))})</td></tr>`).join("")}
+      <tr><td colspan="2"><b>${reqBal(m) > 0 ? "Balance due" : "Balance"}</b></td><td class="num"><b>${peso(reqBal(m))}</b></td></tr>` : ""}</tfoot></table>
       ${m.wht ? `<p class="small" style="margin:8px 0 0">Please issue BIR Form 2307 (Certificate of Creditable Tax Withheld at Source) for the ${peso(taxOf(+m.amount, m.vat, m.wht).wht)} withheld.</p>` : ""}</section>
     ${contract ? `<section><h3>${m.stage === "Design" ? "Design" : "Construction"} contract summary</h3><table class="bsum"><tbody>
       <tr><td>Contract amount</td><td class="num">${peso(contract)}</td></tr>
@@ -190,13 +201,20 @@ document.addEventListener("click", async ev => {
     else if (a === "mr-unpay") { await q(sb.from("project_milestones").update({ status: "requested", paid_at: null }).eq("id", id)); await loadAll(); render(); toast("Back to requested"); }
     else if (a === "mr-pay") {
       const m = S.milestones.find(x => x.id === id); PAYING = id;
-      collectionForm({ projectId: m.project_id, date: ymd(new Date()), amount: m.amount, vatOn: !!m.vat, whtOn: !!m.wht, stage: m.stage, type: /^PB|progress/i.test(m.label) ? "Progress billing" : /down|1st|^design 1st/i.test(m.label) ? "Downpayment" : "Other", reference: "", notes: `${m.label}${m.milestone ? ": " + m.milestone : ""}`.slice(0, 200) });
+      const left = Math.max(0, Math.round((+m.amount - reqPaidBase(m)) * 100) / 100);
+      collectionForm({ projectId: m.project_id, milestoneId: m.id, payingFor: m, date: ymd(new Date()), amount: left, vatOn: !!m.vat, whtOn: !!m.wht, stage: m.stage, type: /^PB|progress/i.test(m.label) ? "Progress billing" : /down|1st|^design 1st/i.test(m.label) ? "Downpayment" : "Other", reference: "", notes: `${m.label}${m.milestone ? ": " + m.milestone : ""}`.slice(0, 200) });
     }
   } catch (e) { toast(friendly(e)); el.disabled = false; }
 });
 /* After a collection is saved from "Record payment", mark the request paid. */
-async function markPayingPaid() {
+async function markPayingPaid(linked) {
   if (!PAYING) return; const id = PAYING; PAYING = null;
-  try { await q(sb.from("project_milestones").update({ status: "paid", paid_at: new Date().toISOString() }).eq("id", id)); await loadAll(); render(); toast("Payment recorded and request marked paid"); } catch (e) { toast(friendly(e)); }
+  try {
+    const m = S.milestones.find(x => x.id === id);
+    if (linked && m && reqBal(m) > 1) { // partial: keep it requested, the client sees the balance
+      render(); toast(`Partial payment recorded. ${peso(reqPaidCash(m))} of ${peso(reqDue(m))} paid; ${peso(reqBal(m))} balance still requested.`); return; }
+    await q(sb.from("project_milestones").update({ status: "paid", paid_at: new Date().toISOString() }).eq("id", id)); await loadAll(); render();
+    toast(linked ? "Payment recorded. The request is fully paid." : "Payment recorded and request marked paid. Run update-019.sql in Supabase to track partial payments.");
+  } catch (e) { toast(friendly(e)); }
 }
 document.addEventListener("click", e => { const el = e.target.closest("[data-a]"); if (el && (el.dataset.a === "close") && PAYING && !document.getElementById("kf")) PAYING = null; });

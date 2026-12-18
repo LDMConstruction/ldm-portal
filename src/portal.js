@@ -35,7 +35,7 @@ function toFinance(d) {
   return out;
 }
 const fromCost = r => ({ id: r.id, projectId: r.project_id, date: r.date, stage: r.stage, category: catName(r.category), amount: num(r.amount), description: r.description || "", paidFrom: r.paid_from, reimbursed: r.reimbursed, createdBy: r.created_by, receiptNo: r.receipt_no || "", salesInvoice: !!r.sales_invoice });
-const fromCol = r => ({ id: r.id, projectId: r.project_id, date: r.date, amount: num(r.amount), vat: num(r.vat), wht: num(r.wht), stage: r.stage, type: r.type, reference: r.reference || "", mode: r.mode, notes: r.notes || "" });
+const fromCol = r => ({ id: r.id, projectId: r.project_id, milestoneId: r.milestone_id || null, date: r.date, amount: num(r.amount), vat: num(r.vat), wht: num(r.wht), stage: r.stage, type: r.type, reference: r.reference || "", mode: r.mode, notes: r.notes || "" });
 const fromPetty = r => ({ id: r.id, employeeId: r.employee_id, projectId: r.project_id, date: r.date, amount: num(r.amount), note: r.note || "", createdBy: r.created_by });
 
 async function q(p) { const { data, error } = await p; if (error) throw error; return data; }
@@ -118,11 +118,14 @@ async function write(path, data, del) {
       else {
         const row = { id, project_id: data.projectId, date: data.date, amount: num(data.amount), stage: data.stage === "Design" ? "Design" : "Construction",
           type: data.type, reference: data.reference || "", mode: data.mode, notes: data.notes || "", vat: num(data.vat), wht: num(data.wht) };
-        const r = await sb.from("collections").upsert(row);
+        if (data.milestoneId) row.milestone_id = data.milestoneId;
+        let r = await sb.from("collections").upsert(row), lost = [];
+        if (r.error && /milestone_id/.test(r.error.message || "")) { delete row.milestone_id; lost.push("update-019"); r = await sb.from("collections").upsert(row); } // partial payments need update-019
         if (r.error && /'?(vat|wht)'?/.test(r.error.message || "") && /column/.test(r.error.message || "")) { // update-018 not run yet
-          delete row.vat; delete row.wht; await q(sb.from("collections").upsert(row));
-          setTimeout(() => toast("Saved, but VAT and WTH need update-018.sql in Supabase."), 500);
-        } else if (r.error) throw r.error;
+          delete row.vat; delete row.wht; lost.push("update-018"); r = await sb.from("collections").upsert(row); }
+        if (r.error) throw r.error;
+        S.lastColLinked = !!row.milestone_id;
+        if (lost.includes("update-018")) setTimeout(() => toast("Saved, but VAT and WTH need update-018.sql in Supabase."), 500);
       }
     } else if (col === "petty") {
       if (del) await q(sb.from("petty_cash").delete().eq("id", id));

@@ -594,6 +594,8 @@ function collectionForm(c) {
     <label class="f" for="k-mode">Paid via<select id="k-mode" name="mode">${["Bank transfer", "Check", "Cash", "GCash", "Other"].map(x => `<option ${x === c.mode ? "selected" : ""}>${x}</option>`).join("")}</select></label>
     <label class="f wide" for="k-notes">Notes<input id="k-notes" name="notes" placeholder="e.g. 2nd progress billing, 40% accomplishment" value="${esc(c.notes)}"></label>
     ${taxFields("k", c.vatOn != null ? c.vatOn : +c.vat > 0, c.whtOn != null ? c.whtOn : +c.wht > 0, true)}
+    ${c.milestoneId ? `<input type="hidden" name="milestoneId" value="${esc(c.milestoneId)}">` : ""}
+    ${c.payingFor ? (() => { const m = c.payingFor, paid = reqPaidBase(m); return `<p class="small wide" style="margin:0">Payment for <b>${esc(m.label)}</b>: ${peso(m.amount)} before VAT${paid ? `, ${peso(paid)} already paid` : ""}. Enter what the client actually sent; if it's less, the rest stays requested as a balance.</p>`; })() : ""}
   </form>
   ${f && f.contract ? `<p class="small muted">${esc(p.name)}: collected ${peso(f.collected)} of ${peso(f.contract)}. Balance ${peso(f.receivable)}.</p>` : ""}
   <div class="row end"><div>${c.id ? `<button class="btn danger" data-a="del-col" data-id="${c.id}">Delete entry</button>` : ""}</div>
@@ -767,7 +769,7 @@ document.addEventListener("click", async ev => {
     const f = document.getElementById("kf"); if (!f.reportValidity()) return;
     const d = formData("kf"); d.amount = +d.amount || 0;
     const tx = taxOf(d.amount, document.getElementById("k-vat").checked, document.getElementById("k-wht").checked); d.vat = tx.vat; d.wht = tx.wht;
-    el.disabled = true; if (await write("collections/" + (id || newId("k")), d)) { closeModal(); toast("Collection recorded"); if (d.date) S.colYear = +d.date.slice(0, 4); if (typeof markPayingPaid === "function") await markPayingPaid(); } el.disabled = false;
+    el.disabled = true; if (await write("collections/" + (id || newId("k")), d)) { closeModal(); toast("Collection recorded"); if (d.date) S.colYear = +d.date.slice(0, 4); if (typeof markPayingPaid === "function") await markPayingPaid(S.lastColLinked); } el.disabled = false;
   }
   else if (a === "del-project" || a === "del-cost" || a === "del-col") {
     if (!el.dataset.armed) { el.dataset.armed = "1"; el.textContent = "Click again to delete"; setTimeout(() => { if (el.isConnected) { delete el.dataset.armed; el.textContent = a === "del-project" ? "Delete project" : "Delete entry"; } }, 4000); return; }
