@@ -255,8 +255,10 @@ svg text { fill: var(--muted); font: 11px var(--mono); }
   .side-foot { width: 100%; order: 9; margin: 0; padding-top: 8px; border-top: 1px solid var(--line); font-size: 13px; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
   .side-foot br { display: none; }
   .side-foot a { font-weight: 600; }
-  .two { grid-template-columns: 1fr; }
+  .two { grid-template-columns: minmax(0, 1fr); }
 }
+.two > * { min-width: 0; }
+@media (max-width: 900px) { .card { overflow-x: auto; min-width: 0; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 
 /* ---------- portal additions ---------- */
