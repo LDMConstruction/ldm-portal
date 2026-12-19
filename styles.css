@@ -661,3 +661,12 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; } /* phones must 
 nav a .n:not(:empty) { display: inline-block; min-width: 18px; padding: 1px 6px; margin-left: 4px; border-radius: 999px; background: var(--brand); color: #fff; opacity: 1; font: 700 11px var(--mono); text-align: center; line-height: 16px; }
 .attn h2 .n { display: inline-block; min-width: 20px; padding: 1px 7px; border-radius: 999px; background: var(--brand); color: #fff; font: 700 12px var(--mono); text-align: center; }
 .attn a.btn { text-decoration: none; }
+
+/* owner: activity log */
+.actrow { cursor: pointer; }
+.actrow.sel { background: var(--accent-soft); margin: 0 -18px; padding-left: 18px; padding-right: 18px; }
+.actlist { list-style: none; margin: 6px 0 0; padding: 0; }
+.actlist li { display: grid; grid-template-columns: 76px 1fr; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.actlist li .t { font: 500 12px var(--mono); color: var(--muted); padding-top: 2px; }
+.actlist li.visit { background: linear-gradient(90deg, var(--accent-soft), transparent 60%); }
+.actlist li.actday { display: block; border-top: 0; padding: 14px 0 4px; font-weight: 700; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
