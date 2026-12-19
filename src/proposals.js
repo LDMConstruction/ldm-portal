@@ -147,6 +147,7 @@ function vProposal() {
     ${owner && ["draft", "sent"].includes(p.status) ? `<button class="btn" data-a="edit-prop" data-id="${p.id}">Edit</button>` : ""}
     ${owner && p.status === "draft" ? `<button class="btn primary" data-a="send-prop" data-id="${p.id}">Mark as sent</button>` : ""}
     ${owner && p.status === "accepted" ? `<button class="btn primary" data-a="onboard-prop" data-id="${p.id}">Onboard client</button>` : ""}
+    ${owner && p.kind === "Construction" && !p.project_id ? `<button class="btn primary" data-a="prop-design-from-c" data-id="${p.id}" title="Start a design proposal with this client's details and design fee, attached to this ball park estimate">Make design proposal</button>` : ""}
     ${owner ? `<button class="btn" data-a="dup-prop" data-id="${p.id}">Duplicate</button>` : ""}
     <button class="btn" data-a="print">Print or save as PDF</button>
     ${owner && p.status !== "onboarded" ? `<button class="btn danger" data-a="del-prop" data-id="${p.id}">Delete</button>` : ""}</div></div>
@@ -385,6 +386,14 @@ document.addEventListener("click", async ev => {
     if (a === "new-prop") proposalForm();
     else if (a === "open-prop") { S.viewProposal = id; location.hash = "proposal"; render(); }
     else if (a === "edit-prop") { const x = S.proposals.find(y => y.id === id); x.kind === "Construction" ? constructionForm(x) : x.kind === "Cost Plus" ? costPlusForm(x) : proposalForm(x); }
+    else if (a === "prop-design-from-c") { // design proposal from an existing construction ball park estimate
+      const x = S.proposals.find(y => y.id === id); if (!x) return;
+      const c = x.content || {}, fee = typeof roleCost === "function" ? roleCost(c, "design") : 0;
+      const free = !(S.proposals || []).some(y => y.ballpark_id === x.id);
+      proposalForm({ proposal_no: nextProposalNo(), kind: "Design", title: x.title || "", location: x.location || "", client_name: x.client_name || "", client_email: x.client_email || "", client_phone: x.client_phone || "",
+        proposal_date: ymd(new Date()), valid_days: x.valid_days || 30, total: fee, content: designTemplate(), status: "draft", ballpark_id: free ? x.id : null, calc: x.calc ? JSON.parse(JSON.stringify(x.calc)) : undefined });
+      toast(`Design proposal started from ${x.proposal_no}${fee ? `: design fee ${peso(fee)}` : ""}${free ? ", with the ball park estimate attached" : ""}. Check it and save.`);
+    }
     else if (a === "dup-prop") { const x = S.proposals.find(y => y.id === id); x.kind === "Construction" ? constructionForm(x, true) : x.kind === "Cost Plus" ? costPlusForm(x, true) : proposalForm(x, true); }
     else if (a === "pp-calc-on") { calcRead(); PDRAFT.calc = calcTemplate(); const m = /(\d+(?:\.\d+)?)\s*sqm/i.exec(PDRAFT.title || ""); PDRAFT.calc.area = calcIsC() ? (+PDRAFT.content.tl.area || (m ? +m[1] : 0)) : (m ? +m[1] : 0); calcDraw(); }
     else if (a === "pp-calc-off") { calcRead(); PDRAFT.calc = null; calcDraw(); }
