@@ -47,6 +47,7 @@ When the portal gets new features, run the matching update file once in the SQL 
 | `supabase/update-018.sql` | 12% VAT and 2% withholding tax on payment requests and collections |
 | `supabase/update-019.sql` | Partial payments: links each collection to its payment request |
 | `supabase/update-020.sql` | Activity log: client and employee visits and page views, readable by the owner |
+| `supabase/update-021.sql` | Daily accomplishment logs for employees |
 
 Update files are safe to run again if you're not sure whether you already ran one.
 
