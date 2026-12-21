@@ -44,7 +44,7 @@ async function actLoad() {
 }
 function vActivity() {
   if (S.act === null && !S.actLoading) { actLoad(); }
-  const head = `<div class="head"><div><h1>Activity Log</h1><p class="sub">When your clients and employees open the portal, and which pages and documents they look at. Your own use and View as Client / Employee previews aren't recorded.</p></div>
+  const head = `<div class="head"><div><h1>Activity Log</h1><p class="sub">When your clients and employees open the portal, and which pages and documents they look at. Your own use and View as Client / Employee previews aren't recorded. Updates every minute.</p></div>
     <div class="row"><button class="btn" data-a="act-reload">Refresh</button></div></div>`;
   if (S.act === null) return head + `<div class="empty">Loading activity…</div>`;
   if (S.actErr === "missing") return head + `<div class="card"><p style="margin:0">Run <b>update-020.sql</b> in Supabase (SQL Editor) to start recording visits. Activity is recorded from then on; earlier visits can't be recovered.</p></div>`;
@@ -72,6 +72,10 @@ function vActivity() {
     ${timeline ? `<ul class="actlist">${timeline}</ul>` : `<div class="empty">${S.actUser ? "No visits recorded for this person yet." : "No activity recorded yet. It starts as soon as clients and employees open the portal."}</div>`}</div>`;
 }
 VIEWS.activity = vActivity;
+// always show fresh entries: reload when the page is opened, and every minute while it stays open
+let ACT_PAGE_WAS = "";
+setInterval(() => { if (IS("owner") && current() === "activity" && !S.actLoading && document.visibilityState === "visible") actLoad(); }, 60000);
+window.addEventListener("hashchange", () => { const now = current(); if (now === "activity" && ACT_PAGE_WAS !== "activity" && IS("owner")) { S.act = null; } ACT_PAGE_WAS = now; });
 NAV.owner.push(["activity", "Activity Log"]);
 document.addEventListener("click", e => { const el = e.target.closest && e.target.closest("[data-a=act-user],[data-a=act-reload]"); if (!el) return; e.preventDefault();
   if (el.dataset.a === "act-reload") { S.act = null; render(); return; }
