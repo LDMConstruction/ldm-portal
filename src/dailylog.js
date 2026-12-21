@@ -1,7 +1,7 @@
 /* ================================================================
    Daily accomplishment logs (update-021).
-   Employees log what they accomplished each working day; the owner sees who logged and what.
-   Weekly reports can be filled from the week's daily logs.
+   Employees log what they accomplished each working day; only the owner and the employee see it.
+   Kept separate from weekly reports, so clients never see daily logs.
    ================================================================ */
 Object.assign(S, { daily: null, dailyErr: "", dailyDate: "", dailyEmp: "", dailyLoading: false });
 let DDRAFT = null;
@@ -44,7 +44,7 @@ function vDaily() {
   const strip = dlDays(14).reverse().map(d => { const l = dlOf(ME.id, d), work = dlDue(ME.id, d), cls = l ? "ok" : !work ? "off" : d === dlToday() ? "due" : "miss";
     return `<button type="button" class="dlday ${cls} ${d === date ? "sel" : ""}" data-a="dl-date" data-d="${d}" title="${dlDayName(d)}${l ? ": " + l.items.length + " task" + (l.items.length === 1 ? "" : "s") : work ? ": not logged" : ": Sunday"}"><span>${new Date(d + "T00:00:00").toLocaleDateString("en-US", { weekday: "narrow" })}</span><b>${+d.slice(8)}</b><i>${l ? "✓" : work ? (cls === "due" ? "•" : "✕") : ""}</i></button>`; }).join("");
   const missed = dlDays(14).filter(d => d !== dlToday() && dlDue(ME.id, d) && !dlOf(ME.id, d)).length;
-  return `<div class="head"><div><h1>Daily Log</h1><p class="sub">Log what you accomplished each working day, Monday to Saturday. It takes a minute and goes into the weekly report.</p></div></div>
+  return `<div class="head"><div><h1>Daily Log</h1><p class="sub">Log what you accomplished each working day, Monday to Saturday. It takes a minute. Only you and LDM's owner can see it.</p></div></div>
   <div class="card"><div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><h2>Last 14 days</h2><span class="small ${missed ? "neg" : "muted"}">${missed ? `${missed} working day${missed > 1 ? "s" : ""} not logged` : "All caught up"}</span></div><div class="dlstrip">${strip}</div></div>
   <div class="card"><div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><h2>${isToday ? "Today" : dlDayName(date)} <span class="small muted" style="font-weight:400">${new Date(date + "T00:00:00").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" })}</span></h2>
       ${ex ? `<span class="chip Ongoing">Logged${ex.updated_at ? " · " + new Date(ex.updated_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : ""}</span>` : `<span class="chip ${isToday ? "Proposal" : "Unconfirmed"}">${isToday ? "Not logged yet" : "Not logged"}</span>`}</div>
@@ -85,14 +85,6 @@ function vDailyOwner() {
   return head + grid + list;
 }
 
-/* ---------- weekly report: fill from daily logs ---------- */
-function dlWeekText(pid, ws, we) {
-  const logs = (S.daily || []).filter(l => l.log_date >= ws && l.log_date <= we).sort((a, b) => a.log_date.localeCompare(b.log_date));
-  const lines = []; logs.forEach(l => (l.items || []).filter(it => it.project_id === pid && (it.task || "").trim()).forEach(it =>
-    lines.push(`${new Date(l.log_date + "T00:00:00").toLocaleDateString("en-US", { weekday: "short" })}: ${it.task.trim().replace(/\s*\n\s*/g, "; ")}${it.status === "ongoing" ? " (ongoing)" : ""}`)));
-  return lines.join("\n");
-}
-
 /* ---------- wiring ---------- */
 VIEWS.daily = vDaily;
 NAV.employee.unshift(["daily", "Daily Log"]);
@@ -113,10 +105,6 @@ document.addEventListener("click", async e => {
   const a = el.dataset.a; e.preventDefault();
   if (a === "dl-reload") { S.daily = null; render(); return; }
   if (a === "dl-emp") { S.dailyEmp = el.dataset.d ? el.dataset.id : (S.dailyEmp === el.dataset.id ? "" : el.dataset.id); S.dailyFocus = el.dataset.d || ""; render(); return; }
-  if (a === "dl-fill") { // weekly report form
-    const pid = document.getElementById("r-proj").value, ws = document.getElementById("r-ws").value, we = document.getElementById("r-we").value, t = dlWeekText(pid, ws, we), box = document.getElementById("r-act");
-    if (!t) { toast("No daily log tasks for this project in that week."); return; }
-    box.value = box.value.trim() ? box.value.trim() + "\n" + t : t; toast("Added " + t.split("\n").length + " task(s) from the daily logs. Edit them as needed."); return; }
   dlRead();
   if (a === "dl-date") { S.dailyDate = el.dataset.d; DDRAFT = null; render(); return; }
   if (a === "dl-add") { DDRAFT.items.push({ project_id: (DDRAFT.items[DDRAFT.items.length - 1] || {}).project_id || "", task: "", status: "done", hours: "" }); render();
@@ -138,8 +126,4 @@ document.addEventListener("click", async e => {
   }
 });
 document.addEventListener("change", e => { if (e.target.id === "dl-proj") { S.dailyProj = e.target.value; render(); } });
-/* "Fill from daily logs" button on the weekly report form */
-{ const f0 = reportForm; reportForm = function () { f0.apply(this, arguments);
-  const lbl = document.querySelector('label[for="r-act"]');
-  if (lbl && S.daily && S.daily.length && !document.querySelector("[data-a=dl-fill]")) lbl.insertAdjacentHTML("afterend", `<div class="wide" style="margin-top:-4px"><button type="button" class="btn sm" data-a="dl-fill">Fill from daily logs</button> <span class="small muted">adds the week's logged tasks for this project</span></div>`); }; }
 if (ROLE && S.loaded) { buildNav(); render(); }
