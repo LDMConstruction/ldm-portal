@@ -531,7 +531,7 @@ document.addEventListener("click", async ev => {
     if (await write("petty/" + (id || newId()), d)) { closeModal(); toast("Petty cash saved"); }
     el.disabled = false;
   }
-  else if (a === "unreimb") { el.disabled = true; try { await q(sb.from("costs").update({ reimbursed: false }).eq("id", id)); await loadAll(); render(); toast("Reimbursement undone. It's back in Out of pocket still owed."); } catch (e) { toast(friendly(e)); el.disabled = false; } }
+  else if (a === "unreimb") { el.disabled = true; try { await q(sb.from("costs").update({ reimbursed: false }).eq("id", id)); await loadAll(); render(); toast("Reimbursement undone. It's back to waiting for reimbursement."); } catch (e) { toast(friendly(e)); el.disabled = false; } }
   else if (a === "reimb") { el.disabled = true; try { await q(sb.from("costs").update({ reimbursed: true }).eq("id", id)); await loadAll(); render(); toast("Marked reimbursed"); } catch (e) { toast(friendly(e)); el.disabled = false; } }
   else if (a === "new-report") reportForm();
   else if (a === "open-report") { take(); S.viewReport = id; markReportSeen(id); location.hash = "report"; render(); }

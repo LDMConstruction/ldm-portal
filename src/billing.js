@@ -181,7 +181,7 @@ function clientOwedCard() {
   return `<div class="card scroll"><h2>Owed back to clients (${pend.length})</h2><p class="small muted" style="margin:0">Expenses a client paid for on lump sum projects, which LDM pays back. Log them in costs with "Paid by client". Clients see these on their account. Cost plus projects aren't listed: there the client's own payments are part of the project cost.</p>
     ${rows.length ? `<table><thead><tr><th>Date</th><th>Project</th><th>Item</th><th class="num">Amount</th><th></th></tr></thead><tbody>
     ${rows.slice(0, 20).map(c => `<tr><td class="small">${fmtD(c.date)}</td><td class="small">${esc(projName(c.projectId))}</td><td class="small">${esc(c.category)}${c.description ? " · " + esc(c.description) : ""}</td><td class="num">${peso(c.amount)}</td>
-      <td>${c.reimbursed ? `<span class="chip Ongoing">Reimbursed</span>` : `<button class="btn sm" data-a="reimb" data-id="${c.id}">Mark reimbursed</button>`}</td></tr>`).join("")}
+      <td>${c.reimbursed ? `<span class="chip Ongoing">Reimbursed</span> <button class="btn sm" data-a="unreimb" data-id="${c.id}">Undo</button>` : `<button class="btn sm" data-a="reimb" data-id="${c.id}">Mark reimbursed</button>`}</td></tr>`).join("")}
     </tbody><tfoot><tr><td colspan="3">Still to reimburse</td><td class="num">${peso(pend.reduce((a, c) => a + c.amount, 0))}</td><td></td></tr></tfoot></table>` : `<div class="empty">Nothing owed to clients.</div>`}</div>`;
 }
 
