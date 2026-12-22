@@ -272,7 +272,11 @@ function vPetty() {
     <div class="card scroll"><h2>Petty cash given</h2>${S.petty.length ? `<table><thead><tr><th>Date</th><th>Employee</th><th>Note</th><th class="num">Amount</th></tr></thead><tbody>
       ${S.petty.slice(0, 30).map(p => `<tr class="click" data-a="edit-petty" data-id="${p.id}"><td class="small">${fmtD(p.date)}</td><td>${esc(nameOf(p.employeeId))}</td><td class="small">${esc(p.note || (p.projectId ? projName(p.projectId) : ""))}</td><td class="num">${peso(p.amount)}</td></tr>`).join("")}
     </tbody></table>` : `<div class="empty">No petty cash given yet.</div>`}</div>
-  </div>`;
+  </div>
+  ${(() => { const done = S.costs.filter(c => c.paidFrom === "out_of_pocket" && c.reimbursed).sort((a, b) => (b.date || "").localeCompare(a.date || "")).slice(0, 30);
+    return done.length ? `<div class="card scroll"><h2>Reimbursed out of pocket</h2><table><thead><tr><th>Date</th><th>Employee</th><th>Project</th><th>Item</th><th class="num">Amount</th><th></th></tr></thead><tbody>
+      ${done.map(c => `<tr><td class="small">${fmtD(c.date)}</td><td>${esc(nameOf(c.createdBy))}</td><td class="small">${esc(projName(c.projectId))}</td><td class="small">${esc(c.category)}${c.description ? " · " + esc(c.description) : ""}</td><td class="num">${peso(c.amount)}</td><td><button class="btn sm" data-a="unreimb" data-id="${c.id}">Undo reimburse</button></td></tr>`).join("")}
+    </tbody></table></div>` : ""; })()}`;
 }
 
 /* ---------- weekly reports ---------- */
@@ -527,6 +531,7 @@ document.addEventListener("click", async ev => {
     if (await write("petty/" + (id || newId()), d)) { closeModal(); toast("Petty cash saved"); }
     el.disabled = false;
   }
+  else if (a === "unreimb") { el.disabled = true; try { await q(sb.from("costs").update({ reimbursed: false }).eq("id", id)); await loadAll(); render(); toast("Reimbursement undone. It's back in Out of pocket still owed."); } catch (e) { toast(friendly(e)); el.disabled = false; } }
   else if (a === "reimb") { el.disabled = true; try { await q(sb.from("costs").update({ reimbursed: true }).eq("id", id)); await loadAll(); render(); toast("Marked reimbursed"); } catch (e) { toast(friendly(e)); el.disabled = false; } }
   else if (a === "new-report") reportForm();
   else if (a === "open-report") { take(); S.viewReport = id; markReportSeen(id); location.hash = "report"; render(); }
