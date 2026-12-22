@@ -153,7 +153,8 @@ function pettyTotals(empId) {
   let pool = Math.max(0, rec - spent); const settledBy = {};
   items.forEach(c => { const s = Math.min(pool, c.amount); settledBy[c.id] = s; pool -= s; });
   const settled = Object.values(settledBy).reduce((a, v) => a + v, 0);
-  return { rec, spent, hand: rec - spent - settled, oop: oopTotal - settled, oopTotal, settled, settledBy };
+  const paidBack = S.costs.filter(c => mine(c) && c.paidFrom === "out_of_pocket" && c.reimbursed).reduce((a, c) => a + c.amount, 0); // reimbursed by LDM
+  return { rec, spent, hand: rec - spent - settled, oop: oopTotal - settled, oopTotal, settled, settledBy, paidBack };
 }
 function oopStatus(c, t) {
   if (c.reimbursed) return ` <span class="chip Ongoing">Reimbursed</span>`;
@@ -262,7 +263,7 @@ function vPetty() {
   <div class="head"><div><h1>Petty cash</h1><p class="sub">Cash given to each employee, what they spent from it, and out of pocket expenses still owed. Petty cash an employee holds pays back their out of pocket expenses first.</p></div>
   <button class="btn primary" data-a="new-petty">Give petty cash</button></div>
   <div class="card scroll"><h2>By employee</h2>${emps.length ? `<table><thead><tr><th>Employee</th><th class="num">Received</th><th class="num">Spent from petty cash</th><th class="num">Out of pocket settled</th><th class="num">Cash on hand</th><th class="num">Out of pocket owed</th></tr></thead><tbody>
-    ${emps.map(p => { const t = tOf(p.id); return `<tr class="click" data-a="open-run" data-id="${p.id}" title="Open ${esc(p.full_name || p.email)}'s running cost"><td><b>${esc(p.full_name || p.email)}</b> <span class="small muted">View →</span></td><td class="num">${peso(t.rec)}</td><td class="num">${peso(t.spent)}</td><td class="num">${t.settled ? peso(t.settled) : "–"}</td><td class="num ${t.hand < 0 ? "neg" : ""}"><b>${peso(t.hand)}</b></td><td class="num">${t.oop ? peso(t.oop) : "–"}</td></tr>`; }).join("")}
+    ${emps.map(p => { const t = tOf(p.id); return `<tr class="click" data-a="open-run" data-id="${p.id}" title="Open ${esc(p.full_name || p.email)}'s running cost"><td><b>${esc(p.full_name || p.email)}</b> <span class="small muted">View →</span></td><td class="num">${peso(t.rec)}</td><td class="num">${peso(t.spent)}</td><td class="num">${t.settled + t.paidBack ? peso(t.settled + t.paidBack) : "–"}${t.settled && t.paidBack ? `<div class="small muted">${pesoS(t.paidBack)} reimbursed · ${pesoS(t.settled)} from petty cash</div>` : t.paidBack ? `<div class="small muted">reimbursed</div>` : t.settled ? `<div class="small muted">from petty cash</div>` : ""}</td><td class="num ${t.hand < 0 ? "neg" : ""}"><b>${peso(t.hand)}</b></td><td class="num">${t.oop ? peso(t.oop) : "–"}</td></tr>`; }).join("")}
   </tbody></table>` : `<div class="empty">No employees yet. Set someone's role to Employee in Team & Access.</div>`}</div>
   <div class="two">
     <div class="card scroll"><h2>Out of pocket still owed (${oop.length})</h2>${oop.length ? `<table><thead><tr><th>Date</th><th>Employee</th><th>Project</th><th>Item</th><th class="num">Amount</th><th></th></tr></thead><tbody>
