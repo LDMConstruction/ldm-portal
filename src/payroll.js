@@ -38,8 +38,9 @@ function payCompute(setup, part, adj) {
   const basic = pr2(monthly * k), absent = pr2((+adj.absent_days || 0) * daily);
   const ot = pr2(adj.ot), bonus = pr2(adj.bonus), otherDed = pr2(adj.other_ded);
   const allowMo = +setup.allowance || 0, allow = pr2(allowMo * k), allowFree = pr2(Math.min(allowMo, PAY_DEMIN_MO) * k), allowTax = pr2(allow - allowFree);
-  const c = payContrib(monthly), eeFull = pr2((c.sss.ee + c.ph.ee + c.pi.ee) * k), er = pr2((c.sss.er + c.ph.er + c.pi.er) * k);
-  const mode = setup.contrib_mode || "standard";
+  const mode = setup.contrib_mode || "standard", c = payContrib(monthly);
+  if (mode === "none") c.sss = c.ph = c.pi = { ee: 0, er: 0 }; // not covered: nothing deducted, nothing paid by LDM, nothing to remit
+  const eeFull = pr2((c.sss.ee + c.ph.ee + c.pi.ee) * k), er = pr2((c.sss.er + c.ph.er + c.pi.er) * k);
   const eePct = mode === "company" ? 0 : mode === "custom" ? Math.max(0, Math.min(100, +setup.contrib_ee_pct || 0)) : mode === "none" ? 0 : 100;
   const eeDed = mode === "none" ? 0 : pr2(eeFull * eePct / 100), eeByCompany = mode === "none" ? 0 : pr2(eeFull - eeDed);
   const taxable = pr2(Math.max(0, basic - absent + ot + bonus + allowTax - (mode === "none" ? 0 : eeFull)));
