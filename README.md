@@ -48,6 +48,7 @@ When the portal gets new features, run the matching update file once in the SQL 
 | `supabase/update-019.sql` | Partial payments: links each collection to its payment request |
 | `supabase/update-020.sql` | Activity log: client and employee visits and page views, readable by the owner |
 | `supabase/update-021.sql` | Daily accomplishment logs for employees |
+| `supabase/update-022.sql` | Accounting: payroll, payslips and BIR Form 2307 tracking |
 
 Update files are safe to run again if you're not sure whether you already ran one.
 

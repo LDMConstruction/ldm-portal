@@ -35,7 +35,7 @@ function toFinance(d) {
   return out;
 }
 const fromCost = r => ({ id: r.id, projectId: r.project_id, date: r.date, stage: r.stage, category: catName(r.category), amount: num(r.amount), description: r.description || "", paidFrom: r.paid_from, reimbursed: r.reimbursed, createdBy: r.created_by, receiptNo: r.receipt_no || "", salesInvoice: !!r.sales_invoice });
-const fromCol = r => ({ id: r.id, projectId: r.project_id, milestoneId: r.milestone_id || null, date: r.date, amount: num(r.amount), vat: num(r.vat), wht: num(r.wht), stage: r.stage, type: r.type, reference: r.reference || "", mode: r.mode, notes: r.notes || "" });
+const fromCol = r => ({ id: r.id, projectId: r.project_id, milestoneId: r.milestone_id || null, f2307At: r.f2307_at || null, date: r.date, amount: num(r.amount), vat: num(r.vat), wht: num(r.wht), stage: r.stage, type: r.type, reference: r.reference || "", mode: r.mode, notes: r.notes || "" });
 const fromPetty = r => ({ id: r.id, employeeId: r.employee_id, projectId: r.project_id, date: r.date, amount: num(r.amount), note: r.note || "", createdBy: r.created_by });
 
 async function q(p) { const { data, error } = await p; if (error) throw error; return data; }

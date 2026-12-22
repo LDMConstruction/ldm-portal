@@ -462,13 +462,15 @@ function vCosts() {
     return { p, dc, months, toDate, design }; });
   const monthList = S.costs.filter(c => (c.date || "").startsWith(S.costMonth) && (!S.costProject || c.projectId === S.costProject)).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
   const years = [...new Set([new Date().getFullYear(), ...S.costs.map(c => +(c.date || "").slice(0, 4)).filter(Boolean)])].sort();
-  return `
-  <div class="head"><div><h1>Monthly project cost summary</h1><p class="sub">${peso(yt)} spent in ${y} (design ${peso(ytd)}, construction ${peso(ytc)})${S.costProject ? " on " + esc(projName(S.costProject)) : " across all projects"}.</p></div>
+  const html = `
+  <div class="head"><div><h1>Costs</h1><p class="sub">${peso(yt)} spent in ${y} (design ${peso(ytd)}, construction ${peso(ytc)})${S.costProject ? " on " + esc(projName(S.costProject)) : " across all projects"}.</p></div>
   <div class="row">
-    <select id="cy" data-local="costYear" aria-label="Year">${years.map(v => `<option ${v === y ? "selected" : ""}>${v}</option>`).join("")}</select>
+    ${typeof acctPeriod === "function" ? acctPeriod() : `<select id="cy" data-local="costYear" aria-label="Year">${years.map(v => `<option ${v === y ? "selected" : ""}>${v}</option>`).join("")}</select>`}
     <select id="cp" data-local="costProject" aria-label="Project"><option value="">All projects</option>${S.projects.map(p => `<option value="${p.id}" ${p.id === S.costProject ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
     <button class="btn primary" data-a="new-cost">Log a cost</button></div></div>
+<!--tab:Summary-->
   <div class="card">${yt ? `<div class="legend"><span style="--c:var(--brand)">Design stage</span><span style="--c:var(--muted)">Construction stage</span></div>` + chart : `<div class="empty">No costs logged for ${y} yet. Log materials, labor and other expenses per project to build this summary.</div>`}</div>
+<!--tab:By project-->
   ${(() => { // peso cost per project per month, all stages; click a project to filter the page to it
     const list = S.projects.filter(p => p.status !== "Proposal" || S.costs.some(c => c.projectId === p.id));
     const stg = S.cbpStage || "", inStg = c => !stg || stageOf(c) === stg;
@@ -486,10 +488,12 @@ function vCosts() {
       <td class="num ${u > 100 ? "neg" : ""}">${u === null ? "–" : Math.round(u) + "%"}</td></tr>`; }).join("")}
     </tbody><tfoot><tr><td>All projects</td>${MONTHS.map((m, i) => `<td class="num">${col(i) ? peso(col(i)) : "–"}</td>`).join("")}<td class="num">${peso(rows.reduce((a, r) => a + r.year, 0))}</td><td class="num">${peso(rows.reduce((a, r) => a + r.toDate, 0))}</td><td class="num">${peso(rows.reduce((a, r) => a + r.dc, 0))}</td><td></td></tr></tfoot></table>
     ${S.costProject ? `<p class="small" style="margin:8px 0 0">Showing only <b>${esc(projName(S.costProject))}</b> below. <a href="#" data-a="cost-proj" data-id="">Show all projects</a></p>` : ""}</div>`; })()}
+<!--tab:Construction-->
   <div class="card scroll"><div><h2>Construction stage by month and category</h2><p class="small muted" style="margin:4px 0 0">% accomplishment = month construction cost ÷ construction budget × 100. Design stage costs are in their own table below. Budget base: ${direct ? peso(direct) : "not set yet (add it in each project)"}${S.costProject ? "" : " for all booked projects"}.</p></div>
   <table><thead><tr><th>Month</th>${CATS.map(c => `<th class="num">${esc(c)}</th>`).join("")}<th class="num">Construction total</th><th class="num">% Accomp.</th><th class="num">Cumulative %</th></tr></thead><tbody>
   ${grid.map((r, i) => `<tr class="click" data-a="pick-month" data-m="${r.key}"><td><b>${r.m}</b></td>${CATS.map(c => `<td class="num ${r.row[c] ? "" : "muted"}">${r.row[c] ? peso(r.row[c]) : "–"}</td>`).join("")}<td class="num"><b>${r.tc ? peso(r.tc) : "–"}</b></td><td class="num"><b>${r.tc ? fmtPct(pctOf(r.tc)) : "–"}</b></td><td class="num muted">${r.tc || cum[i] ? fmtPct(pctOf(cum[i])) : "–"}</td></tr>`).join("")}
   </tbody><tfoot><tr><td>${y}</td>${CATS.map(c => `<td class="num">${peso(grid.reduce((a, r) => a + (r.row[c] || 0), 0))}</td>`).join("")}<td class="num">${peso(ytc)}</td><td class="num">${fmtPct(pctOf(ytc))}</td><td class="num">${fmtPct(pctOf(run))}</td></tr></tfoot></table></div>
+<!--tab:Design-->
   ${(() => { // design stage, by its own categories
     const dc = yc.filter(c => stageOf(c) === "Design"), cats = [...DESIGN_CATS, ...[...new Set(dc.map(c => c.category))].filter(c => !DESIGN_CATS.includes(c))];
     const g = MONTHS.map((m, i) => { const key = y + "-" + String(i + 1).padStart(2, "0"), row = {}; let t = 0; dc.filter(c => (c.date || "").startsWith(key)).forEach(c => { row[c.category] = (row[c.category] || 0) + (+c.amount || 0); t += +c.amount || 0; }); return { m, key, row, t }; });
@@ -497,12 +501,14 @@ function vCosts() {
     ${dc.length ? `<table><thead><tr><th>Month</th>${cats.map(c => `<th class="num">${esc(c)}</th>`).join("")}<th class="num">Design total</th></tr></thead><tbody>
     ${g.map(r => `<tr class="click" data-a="pick-month" data-m="${r.key}"><td><b>${r.m}</b></td>${cats.map(c => `<td class="num ${r.row[c] ? "" : "muted"}">${r.row[c] ? peso(r.row[c]) : "–"}</td>`).join("")}<td class="num"><b>${r.t ? peso(r.t) : "–"}</b></td></tr>`).join("")}
     </tbody><tfoot><tr><td>${y}</td>${cats.map(c => `<td class="num">${peso(g.reduce((a, r) => a + (r.row[c] || 0), 0))}</td>`).join("")}<td class="num">${peso(ytd)}</td></tr></tfoot></table>` : `<div class="empty">No design stage costs logged for ${y}.</div>`}</div>`; })()}
+<!--tab:Summary-->
   <div class="card scroll"><div><h2>Monthly % accomplishment by project</h2><p class="small muted" style="margin:4px 0 0">Each cell is that month's construction cost ÷ the project's construction budget × 100. Hover a cell to see the peso amount.</p></div>
   ${projRows.length ? `<table><thead><tr><th>Project</th><th class="num">Design cost ${y}</th><th class="num">Direct cost</th>${MONTHS.map(m => `<th class="num">${m}</th>`).join("")}<th class="num">${y}</th><th class="num">To date</th></tr></thead><tbody>
   ${projRows.map(r => `<tr><td><b class="click" data-a="edit" data-id="${r.p.id}" style="cursor:pointer">${esc(r.p.name)}</b></td><td class="num ${r.design ? "" : "muted"}">${r.design ? peso(r.design) : "–"}</td><td class="num">${r.dc ? peso(r.dc) : `<span class="muted">add</span>`}</td>
     ${r.months.map(v => { const pc = r.dc && v ? v / r.dc * 100 : null; return `<td class="pctcell ${pc ? "heat" : "muted"}" style="--h:${pc ? Math.min(60, 8 + pc * 2) : 0}%" title="${peso(v)}">${v ? (r.dc ? fmtPct(pc) : pesoS(v)) : "–"}</td>`; }).join("")}
     <td class="pctcell"><b>${r.dc ? fmtPct(r.months.reduce((a, v) => a + v, 0) / r.dc * 100) : "–"}</b></td><td class="pctcell"><b>${r.dc ? fmtPct(r.toDate / r.dc * 100) : "–"}</b><small>${peso(r.toDate)}</small></td></tr>`).join("")}
   </tbody></table>` : `<div class="empty">No booked projects yet.</div>`}</div>
+<!--tab:Receipts-->
   ${(() => { // totals of costs with and without a sales invoice, by month, for the selected year and project
     const vm = MONTHS.map((m, i) => { const key = y + "-" + String(i + 1).padStart(2, "0"), rows = yc.filter(c => c.date.startsWith(key));
       const si = rows.filter(c => c.salesInvoice);
@@ -515,8 +521,15 @@ function vCosts() {
       <table><thead><tr><th>Month</th><th class="num">Sales invoices</th><th class="num">Total with sales invoice</th><th class="num">Total without</th></tr></thead><tbody>
       ${vm.map(r => `<tr><td><b>${r.m}</b></td><td class="num ${r.n ? "" : "muted"}">${r.n || "–"}</td><td class="num ${r.siAmt ? "" : "muted"}">${r.siAmt ? `<b>${peso(r.siAmt)}</b>` : "–"}</td><td class="num ${r.noSi ? "" : "muted"}">${r.noSi ? peso(r.noSi) : "–"}</td></tr>`).join("")}
       </tbody><tfoot><tr><td>${y}</td><td class="num">${T.n}</td><td class="num">${peso(T.siAmt)}</td><td class="num">${peso(T.noSi)}</td></tr></tfoot></table></div>`; })()}
+<!--tab:All entries-->
   <div class="card scroll"><div class="row" style="justify-content:space-between"><h2>Entries for ${MONTHS[+S.costMonth.slice(5) - 1]} ${S.costMonth.slice(0, 4)}</h2><input type="month" id="cm" value="${S.costMonth}" data-local="costMonth" aria-label="Month"></div>
   ${monthList.length ? `<table><thead><tr><th>Date</th><th>Project</th><th>Stage</th><th>Category</th><th>Description</th><th>Receipt</th><th>Logged by</th><th class="num">Amount</th></tr></thead><tbody>${monthList.map(c => `<tr class="click" data-a="edit-cost" data-id="${c.id}"><td class="small">${fmtD(c.date)}</td><td>${esc(projName(c.projectId))}</td><td>${stageOf(c) === "Design" ? `<span class="chip">Design</span>` : `<span class="small muted">Construction</span>`}</td><td class="small">${esc(c.category)}</td><td class="small">${esc(c.description || "")}</td><td class="small">${esc(c.receiptNo || "–")}${c.salesInvoice ? ` <span class="chip Ongoing">SI</span>` : ""}</td><td class="small">${esc(nameOf(c.createdBy))}${c.paidFrom && c.paidFrom !== "company" ? `<div class="muted">${PAID[c.paidFrom]}</div>` : ""}</td><td class="num">${peso(c.amount)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">No entries this month. Click a month above or log a cost.</div>`}</div>`;
+  // one tab at a time instead of one long page
+  const TABS = ["Summary", "By project", "Construction", "Design", "All entries", "Receipts"], tab = TABS.includes(S.costTab) ? S.costTab : "Summary";
+  const parts = html.split(/<!--tab:([A-Za-z ]+)-->/); let out = parts[0];
+  out += `<div class="tabs" role="tablist">${TABS.map(t => `<a href="#" role="tab" aria-selected="${t === tab}" class="${t === tab ? "on" : ""}" data-a="cost-tab" data-t="${t}">${t}</a>`).join("")}</div>`;
+  for (let n = 1; n < parts.length; n += 2) if (parts[n] === tab) out += parts[n + 1];
+  return out;
 }
 
 function vCollections() {
@@ -537,7 +550,7 @@ function vCollections() {
   const pbar = (a, b) => b ? `<div class="pctrow" style="min-width:120px"><div class="bar"><i style="width:${Math.min(100, pct(a, b))}%"></i></div><span class="small" style="font-family:var(--mono)">${pct(a, b)}%</span></div>` : `<span class="muted small">no contract</span>`;
   return `
   <div class="head"><div><h1>Collections</h1><p class="sub">Every payment received from clients, and what is still to be collected.</p></div>
-  <div class="row"><select id="ky" data-local="colYear" aria-label="Year">${years.map(v => `<option ${v === y ? "selected" : ""}>${v}</option>`).join("")}</select><button class="btn primary" data-a="new-col">Record a collection</button></div></div>
+  <div class="row">${typeof acctPeriod === "function" ? acctPeriod() : `<select id="ky" data-local="colYear" aria-label="Year">${years.map(v => `<option ${v === y ? "selected" : ""}>${v}</option>`).join("")}</select>`}<button class="btn primary" data-a="new-col">Record a collection</button></div></div>
   <div class="grid-tiles">
     <div class="tile"><span class="k">Total contract (booked)</span><span class="v">${pesoS(T.c)}</span><span class="h">${book.length} projects</span></div>
     <div class="tile hi"><span class="k">Collected to date</span><span class="v">${pesoS(T.k)}</span><span class="h">${pct(T.k, T.c)}% of contract</span></div>
@@ -555,9 +568,6 @@ function vCollections() {
     </tbody></table>${(() => { const tv = list.reduce((a, c) => a + (+c.vat || 0), 0), tw = list.reduce((a, c) => a + (+c.wht || 0), 0);
       return tv || tw ? `<p class="small" style="margin:10px 0 0">${y}: VAT collected <b>${peso(tv)}</b> · 2% withheld by clients <b>${peso(tw)}</b> <span class="muted">(collect BIR Form 2307 for each)</span></p>` : ""; })()}` : `<div class="empty">No payments recorded for ${y}. Click Record a collection when a client pays.</div>`}</div>
     ${clientOwedCard()}
-    <div class="card scroll"><h2>Cash in vs cash out, ${y}</h2><table><thead><tr><th>Month</th><th class="num">Cash received</th><th class="num">Costs</th><th class="num">Net</th></tr></thead><tbody>
-    ${months.map(r => `<tr><td>${r.m}</td><td class="num ${r.inn ? "" : "muted"}">${r.inn ? peso(r.inn) : "–"}</td><td class="num ${r.out ? "" : "muted"}">${r.out ? peso(r.out) : "–"}</td><td class="num ${r.net < 0 ? "neg" : r.net > 0 ? "pos" : "muted"}">${r.inn || r.out ? peso(r.net) : "–"}</td></tr>`).join("")}
-    </tbody><tfoot><tr><td>${y}</td><td class="num">${peso(yi)}</td><td class="num">${peso(yo)}</td><td class="num ${yi - yo < 0 ? "neg" : ""}">${peso(yi - yo)}</td></tr></tfoot></table></div>
   </div>`;
 }
 
@@ -771,7 +781,8 @@ document.addEventListener("click", async ev => {
   else if (a === "map-fit") { S.mapView = null; render(); }
   else if (a === "pin-set") { S.pinFor = id; render(); }
   else if (a === "pin-cancel") { S.pinFor = ""; render(); }
-  else if (a === "pick-month") { S.costMonth = el.dataset.m; render(); }
+  else if (a === "pick-month") { S.costMonth = el.dataset.m; S.costTab = "All entries"; render(); }
+  else if (a === "cost-tab") { S.costTab = el.dataset.t; render(); }
   else if (a === "save-project") {
     const f = document.getElementById("pf"); if (!f.reportValidity()) return;
     const d = formData("pf"); ["designContract", "constructionContract", "designCost", "estCost", "feePct"].forEach(k => d[k] = d[k] === "" || d[k] === undefined ? 0 : +d[k]);
