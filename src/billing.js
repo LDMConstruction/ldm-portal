@@ -67,6 +67,7 @@ function vBill() {
   ${b.status === "disputed" && b.client_note ? `<div class="answer no-print" style="border-left-color:var(--bad);background:var(--bad-soft)"><b style="font-size:15px">${owner ? "Client's concern" : "Your concern"} (${fmtD((b.responded_at || "").slice(0, 10))}):</b> ${esc(b.client_note)}</div>` : ""}
   ${IS("client") && b.status === "sent" ? `<div class="card no-print"><h2>Your response</h2><p class="small muted" style="margin:0">Accepting confirms the accomplishment and amount due shown below. If something doesn't look right, raise a concern and LDM will review and send a revised billing.</p>
     <label class="f" for="bill-note">Comment (needed if raising a concern)<textarea id="bill-note" rows="2"></textarea></label>
+    ${S.sigOff ? "" : `<div class="f"><span>Your signature (needed to accept)</span><div id="bill-sig" class="sig-inline"></div></div><label class="checkrow"><input type="checkbox" id="bill-agree"> I have reviewed this billing and agree to the accomplishment and amount due.</label>`}
     <div class="row"><button class="btn primary" data-a="accept-bill" data-id="${b.id}">Accept billing</button><button class="btn" data-a="dispute-bill" data-id="${b.id}">Raise a concern</button></div></div>` : ""}
   <article class="report-doc">
     <header class="rd-head"><img src="logo.png" alt="LDM Construction"><div><b>Progress Billing No. ${b.billing_no}</b><span>As of ${fmtD(b.as_of)}${b.period_start ? ` · Period ${fmtD(b.period_start)} to ${fmtD(b.period_end)}` : ""}</span></div></header>
@@ -86,8 +87,8 @@ function vBill() {
       <tr class="due"><td>Amount due this billing</td><td class="num">${peso(c.due)}</td></tr>
     </tbody></table></section>
     ${b.notes ? `<section><h3>Notes</h3><p class="pre">${esc(b.notes)}</p></section>` : ""}
-    <footer class="rd-foot"><div><span>Prepared by</span><b>LDM Construction</b>${b.sent_at ? `<span>Sent ${fmtD(b.sent_at.slice(0, 10))}</span>` : ""}</div>
-      <div><span>Client acceptance</span><b>${b.status === "accepted" ? esc(nameOf(b.responded_by)) : "—"}</b>${b.status === "accepted" && b.responded_at ? `<span>Accepted ${fmtD(b.responded_at.slice(0, 10))}${b.client_note ? " · " + esc(b.client_note) : ""}</span>` : ""}</div></footer>
+    <footer class="rd-foot"><div><span>Prepared by</span>${b.status !== "draft" ? ownerSigImg() : ""}<b>${b.status !== "draft" && S.ownerSig ? "Engr. Lester D. Miranda" : "LDM Construction"}</b>${b.sent_at ? `<span>Sent ${fmtD(b.sent_at.slice(0, 10))}</span>` : ""}</div>
+      <div><span>Client acceptance</span>${b.status === "accepted" ? sigImg(b.client_sig) : ""}<b>${b.status === "accepted" ? esc(nameOf(b.responded_by)) : "—"}</b>${b.status === "accepted" && b.responded_at ? `<span>Accepted ${b.client_sig_at ? fmtDT(b.client_sig_at) : fmtD(b.responded_at.slice(0, 10))}${b.client_note ? " · " + esc(b.client_note) : ""}</span>` : ""}</div></footer>
     ${owner && b.status === "accepted" ? `<p class="small muted no-print" style="margin:0">Payments recorded against this billing: ${peso(paid)} of ${peso(b.amount_due)}.</p>` : ""}
     <p class="rd-addr">LDM Construction OPC · 2F Mandaue Foam Bldg, Shaw Boulevard, Addition Hills, Mandaluyong City</p>
   </article>`;
@@ -209,8 +210,14 @@ document.addEventListener("click", async ev => {
     else if (a === "accept-bill" || a === "dispute-bill") {
       const note = ((document.getElementById("bill-note") || {}).value || "").trim();
       if (a === "dispute-bill" && !note) { toast("Please describe your concern so LDM can review it."); return; }
+      let sig = "";
+      if (a === "accept-bill" && !S.sigOff) {
+        sig = BILL_PAD ? await BILL_PAD.get() : "";
+        if (!sig) { toast("Please sign in the box to accept the billing."); return; }
+        if (!(document.getElementById("bill-agree") || {}).checked) { toast("Please tick the box to confirm you agree."); return; }
+      }
       el.disabled = true;
-      await q(sb.rpc("respond_billing", { bid: id, accept: a === "accept-bill", note }));
+      await q(sig ? sb.rpc("respond_billing", { bid: id, accept: true, note, sig }) : sb.rpc("respond_billing", { bid: id, accept: a === "accept-bill", note }));
       await loadAll(); render(); toast(a === "accept-bill" ? "Billing accepted. Thank you!" : "Your concern was sent to LDM");
     }
     else if (a === "pay-bill") {

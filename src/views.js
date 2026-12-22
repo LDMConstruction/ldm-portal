@@ -694,6 +694,13 @@ function vProfit() {
     return design + constr + total; })()}`;
 }
 
+/* ---------- e-signature helpers (see esign.js) ---------- */
+var BILL_PAD = null, PUB_PAD = null;
+function safeSig(u) { return typeof u === "string" && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(u) ? u : ""; }
+function sigImg(u, cls) { const s = safeSig(u); return s ? `<img class="esig ${cls || ""}" src="${s}" alt="Signature">` : ""; }
+function ownerSigImg() { return sigImg(S.ownerSig); }
+function fmtDT(iso) { if (!iso) return ""; const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }); }
+
 /* ---------- modals ---------- */
 function openModal(html) { document.getElementById("modal").innerHTML = html; document.getElementById("overlay").classList.add("on"); const f = document.querySelector("#modal input, #modal select"); if (f) f.focus(); }
 function closeModal() { document.getElementById("overlay").classList.remove("on"); }

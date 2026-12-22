@@ -712,3 +712,68 @@ nav a .n:not(:empty) { display: inline-block; min-width: 18px; padding: 1px 6px;
 .paytab input[data-adj="other_note"] { text-align: left; }
 .f2307 { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
 .paytab input[data-adj="other_note"] { display: block; width: 110px; }
+
+/* ---------- e-signatures (update-023) ---------- */
+.esig { display: block; object-fit: contain; object-position: left bottom; pointer-events: none; }
+.pd-sign .esig { height: 16mm; max-width: 60mm; margin: 0 0 -5mm; }
+.rd-foot .esig { height: 46px; max-width: 190px; margin: 2px 0 -4px; }
+.sigpad { position: relative; border: 1.5px dashed #9aa5a5; border-radius: 8px; background: #fff; height: 170px; touch-action: none; overflow: hidden; }
+.sigpad canvas { position: absolute; inset: 0; cursor: crosshair; touch-action: none; }
+.sigpad-hint { position: absolute; left: 14px; bottom: 34px; right: 14px; border-top: 1px solid #c9d0d0; color: #9aa5a5; font-size: 12px; padding-top: 4px; pointer-events: none; }
+.sigpad-saved { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; }
+.sigpad-saved .esig { max-height: 120px; max-width: 90%; }
+.sigpad-tools { margin-top: 8px; gap: 8px; flex-wrap: wrap; }
+.sig-inline { margin-top: 4px; }
+.sig-current { display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--line); border-radius: 8px; padding: 10px; background: #fff; }
+.sig-current .esig { max-height: 90px; max-width: 100%; }
+
+/* ---------- payslip: quarter A4 ---------- */
+.qslip { width: 105mm; height: 148.5mm; padding: 6mm 6.5mm 5mm; display: flex; flex-direction: column; gap: 2.6mm; font: 7.8pt/1.3 var(--body); color: #111; background: #fff; overflow: hidden; box-sizing: border-box; }
+.qs-h { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: .6mm solid var(--brand); padding-bottom: 2mm; }
+.qs-h img { height: 9mm; }
+.qs-h div { text-align: right; display: flex; flex-direction: column; }
+.qs-h b { font: 800 10pt var(--display); letter-spacing: .03em; white-space: nowrap; }
+.qs-h span { color: #555; font-size: 6.8pt; }
+.qs-who { display: grid; grid-template-columns: 1.2fr 1fr; gap: 3mm; }
+.qs-who div { display: flex; flex-direction: column; }
+.qs-who span { font-size: 5.8pt; text-transform: uppercase; letter-spacing: .06em; color: #667; }
+.qs-who b { font-size: 8pt; }
+.qs-who i { font-style: normal; color: #555; font-size: 6.5pt; }
+.qs-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 3mm; }
+.qs-cols.one { grid-template-columns: 1fr; }
+.qs-cols h4 { margin: 0 0 1mm; font-size: 6.2pt; text-transform: uppercase; letter-spacing: .07em; color: var(--accent); }
+.qs-cols table { width: 100%; border-collapse: collapse; }
+.qs-cols td { padding: .8mm 0; border-bottom: .2mm solid #e3e7e7; vertical-align: top; font-size: 7.4pt; }
+.qs-cols td:last-child { text-align: right; font-family: var(--mono); white-space: nowrap; padding-left: 2mm; }
+.qs-cols tr.t td { font-weight: 700; border-bottom: 0; border-top: .4mm solid #111; }
+.qs-net { display: flex; justify-content: space-between; align-items: center; border: .5mm solid #111; padding: 1.8mm 2.5mm; margin-top: 1mm; }
+.qs-net span { font: 800 8pt var(--display); letter-spacing: .05em; }
+.qs-net b { font: 700 12pt var(--mono); }
+.qs-er { margin: 0; color: #555; font-size: 6.2pt; }
+.qs-signs { display: grid; grid-template-columns: 1fr 1fr; gap: 4mm; align-items: end; margin-top: auto; padding-top: 13mm; }
+.qs-signs > div { display: flex; flex-direction: column; border-top: .3mm solid #111; padding-top: .8mm; position: relative; }
+.qs-signs b { font-size: 7pt; }
+.qs-signs > div > span:not(.qs-acc) { font-size: 5.8pt; color: #667; }
+.qs-signs .esig { position: absolute; bottom: 100%; margin-bottom: -.8mm; left: 1mm; width: 34mm; height: 12mm; }
+.qs-acc { position: absolute; bottom: 100%; margin-bottom: 1.5mm; right: 0; font-size: 5.6pt; line-height: 1.25; color: var(--accent); border: .3mm solid var(--accent); border-radius: 1mm; padding: .5mm 1.2mm; transform: rotate(-3deg); background: rgba(255,255,255,.7); }
+.qs-acc.wait { color: var(--warn); border-color: var(--warn); }
+.qs-signs > div:first-child .qs-acc { left: 0; right: auto; }
+.qslip-view { display: flex; justify-content: center; padding: 8px 0 4px; }
+.qslip-view .qslip { zoom: 1.45; box-shadow: 0 1px 8px rgba(0, 0, 0, .2); }
+@media (max-width: 900px) { .qslip-view .qslip { zoom: 1.2; } }
+@media (max-width: 640px) { .qslip-view .qslip { zoom: .86; } }
+#slip-print { position: fixed; left: -10000px; top: 0; }
+.qsheet { width: 210mm; height: 297mm; background: #fff; display: grid; grid-template-columns: 105mm 105mm; grid-template-rows: 148.5mm 148.5mm; position: relative; }
+.qsheet::before, .qsheet::after { content: ""; position: absolute; border: 0 dashed #9aa; }
+.qsheet::before { left: 105mm; top: 0; bottom: 0; border-left-width: .3mm; }
+.qsheet::after { top: 148.5mm; left: 0; right: 0; border-top-width: .3mm; }
+.qcut { position: absolute; font-size: 8px; color: #9aa; background: #fff; padding: 0 2px; z-index: 1; }
+.qcut.v { left: 103.3mm; top: 1mm; } .qcut.h { left: 1mm; top: 146.5mm; }
+@page slips { size: A4; margin: 0; }
+@media print {
+  body.printing-slips > *:not(#slip-print) { display: none !important; }
+  body.printing-slips #slip-print { position: static; left: 0; }
+  body.printing-slips .qsheet { page: slips; break-after: page; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body.printing-slips .qsheet:last-child { break-after: auto; }
+}
+.dlremind .team-sig { height: 40px; max-width: 160px; margin-left: auto; }

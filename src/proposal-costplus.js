@@ -81,8 +81,8 @@ function costPlusDoc(p) {
       <h3 class="cpa-h">Payment Details</h3>
       <dl class="pd-bank"><dt>Bank name</dt><dd>: ${esc(bank.name)}</dd><dt>Account name</dt><dd>: ${esc(bank.account_name)}</dd><dt>Account no.</dt><dd>: ${esc(bank.account_no)}</dd></dl>
       <p class="pd-closing">${esc(c.closing)}</p>
-      <div class="pd-sign"><div><span class="small">Contractor:</span><span class="sline"></span><b>${esc(c.signatory)}</b><i>${esc(c.signatory_title)}, LDM Construction OPC</i></div>
-        <div>${accepted ? `<span class="accepted">Accepted online by ${esc(p.accepted_name)}</span>` : ""}<span class="small">Owner:</span><span class="sline"></span><b>${esc(p.client_name || "Owner")}</b><i>Date: ${accepted && p.responded_at ? longDate(p.responded_at.slice(0, 10)) : "_____________"}</i></div></div>
+      <div class="pd-sign"><div><span class="small">Contractor:</span>${p.status !== "draft" ? ownerSigImg() : ""}<span class="sline"></span><b>${esc(c.signatory)}</b><i>${esc(c.signatory_title)}, LDM Construction OPC</i></div>
+        <div>${accepted ? `<span class="accepted">Accepted online by ${esc(p.accepted_name)}${p.accepted_sig_at ? ", " + fmtDT(p.accepted_sig_at) : ""}</span>` : ""}<span class="small">Owner:</span>${accepted ? sigImg(p.accepted_sig) : ""}<span class="sline"></span><b>${esc(p.client_name || "Owner")}</b><i>Date: ${accepted && p.responded_at ? longDate(p.responded_at.slice(0, 10)) : "_____________"}</i></div></div>
     </div>
     <footer class="pd-foot"><div><b>Contact us :</b><span>☎ 0945 681 0515</span><span>ⓕ https://www.facebook.com/ldm.designbuild</span><span>✉ ldmengineeringdesign@gmail.com</span></div>
       <div class="r"><b>LDM Construction OPC</b><span>2F Mandaue Foam Bldg, Shaw Boulevard</span><span>Addition Hills, Mandaluyong City</span></div></footer>

@@ -93,8 +93,8 @@ function designDoc(p) {
       <p class="pd-closing">${esc(c.closing)}</p>
       ${c.bank && (c.bank.name || c.bank.account_no) ? `<dl class="pd-bank"><dt>Bank name</dt><dd>: ${esc(c.bank.name)}</dd><dt>Account name</dt><dd>: ${esc(c.bank.account_name)}</dd><dt>Account no</dt><dd>: ${esc(c.bank.account_no)}</dd></dl>` : ""}
       <p class="pd-conf">Conformed by:</p>
-      <div class="pd-sign"><div><span class="sline"></span><b>${esc(c.signatory)}</b></div>
-        <div>${accepted ? `<span class="accepted">Accepted online by ${esc(p.accepted_name)}</span>` : ""}<span class="sline"></span><b>Client/Owner</b><i>Date: ${accepted && p.responded_at ? longDate(p.responded_at.slice(0, 10)) : "_____________"}</i></div></div>
+      <div class="pd-sign"><div>${p.status !== "draft" ? ownerSigImg() : ""}<span class="sline"></span><b>${esc(c.signatory)}</b></div>
+        <div>${accepted ? `<span class="accepted">Accepted online by ${esc(p.accepted_name)}${p.accepted_sig_at ? ", " + fmtDT(p.accepted_sig_at) : ""}</span>` : ""}${accepted ? sigImg(p.accepted_sig) : ""}<span class="sline"></span><b>Client/Owner</b><i>Date: ${accepted && p.responded_at ? longDate(p.responded_at.slice(0, 10)) : "_____________"}</i></div></div>
     </div>
     <footer class="pd-foot"><div><b>Contact us :</b><span>☎ 0945 681 0515</span><span>ⓕ https://www.facebook.com/ldm.designbuild</span><span>✉ ldmengineeringdesign@gmail.com</span></div>
       <div class="r"><b>LDM Construction OPC</b><span>2F Mandaue Foam Bldg, Shaw Boulevard</span><span>Addition Hills, Mandaluyong City</span></div></footer>
@@ -356,6 +356,7 @@ async function showPublicProposal(token) {
   const box = document.getElementById("public"); box.hidden = false;
   let p;
   try { p = await q(sb.rpc("proposal_by_token", { t: token })); } catch (e) { p = null; }
+  if (p) S.ownerSig = safeSig(p.owner_sig);
   if (!p) { box.innerHTML = `<div class="acard" style="margin:40px auto"><img src="logo.png" alt="LDM Construction"><h2>Proposal not found</h2><p>This link may be incomplete. Please check the link LDM sent you, or contact us at 0945 681 0515.</p></div>`; return; }
   const st = propStatus(p), done = ["accepted", "onboarded"].includes(p.status), bp = ballparkOf(p), designFirst = !!bp || p.kind === "Construction", isCPA = p.kind === "Cost Plus";
   box.innerHTML = `<div class="pub">
@@ -368,12 +369,13 @@ async function showPublicProposal(token) {
         ${designFirst ? `<div class="pub-steps"><div><b>1. Design first</b><span>Accepting starts the design. You pay the ${bp ? "design fee" : "design and services fees"} on the schedule shown.</span></div><div><b>2. Construction after design</b><span>The construction cost is a ball park estimate so you know what to expect. It isn't a contract or a payment schedule. The final construction price is agreed after the design is finished.</span></div></div>` : ""}
         <div id="pub-msg"></div>
         <label class="f" for="pub-name">Your full name<input id="pub-name" value="${esc(p.client_name)}" autocomplete="name"></label>
+        ${"owner_sig" in p ? `<div class="f"><span>Your signature (needed to accept)</span><div id="pub-sig" class="sig-inline"></div></div>` : ""}
         <label class="checkrow"><input type="checkbox" id="pub-agree"> ${isCPA ? "I have read and agree to this Agreement: I will pay the actual direct cost of the works plus the project management fee, under the terms above." : designFirst ? `I accept the ${bp ? "Design Cost Proposal" : "design and services cost"}, its terms and payment schedule, so the design can start. I understand the construction cost is a ball park estimate only, and the construction contract price will be finalized after the design.` : "I have read and agree to the scope of work, terms and conditions, and payment schedule."}</label>
         <label class="f" for="pub-note">Message to LDM (optional)<textarea id="pub-note" rows="2"></textarea></label>
         <div class="row"><button class="btn primary" data-a="pub-accept">${isCPA ? "Accept agreement" : designFirst ? "Accept and start the design" : "Accept proposal"}</button><button class="btn" data-a="pub-decline">Decline</button><button class="btn" data-a="print">Print or save as PDF</button></div>`}
     </div>
     ${proposalDoc(p)}</div>`;
-  box.dataset.token = token;
+  box.dataset.token = token; PUB_PAD = null; if (typeof sigMountInline === "function") sigMountInline();
 }
 
 /* ---------- actions ---------- */
@@ -444,8 +446,10 @@ document.addEventListener("click", async ev => {
       if (acc && !name) return show("Please type your full name.");
       if (acc && !document.getElementById("pub-agree").checked) return show("Please tick the box to confirm you agree to the proposal.");
       if (!acc && !note) return show("Please tell us briefly why, in the message box, so we can improve our proposal.");
+      const sig = acc && document.getElementById("pub-sig") ? (PUB_PAD ? await PUB_PAD.get() : "") : "";
+      if (acc && document.getElementById("pub-sig") && !sig) return show("Please sign in the signature box to accept.");
       el.disabled = true;
-      await q(sb.rpc("respond_proposal", { t: token, accept: acc, signer: name, note }));
+      await q(sig ? sb.rpc("respond_proposal", { t: token, accept: true, signer: name, note, sig }) : sb.rpc("respond_proposal", { t: token, accept: acc, signer: name, note }));
       await showPublicProposal(token); window.scrollTo(0, 0);
     }
   } catch (e) { const m = friendly(e); const msg = document.getElementById("pub-msg"); if (msg) msg.innerHTML = `<div class="amsg bad">${esc(m)}</div>`; else toast(m); el.disabled = false; }

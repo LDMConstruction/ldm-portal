@@ -186,8 +186,8 @@ function constructionDoc(p, attached) {
         ${t.postRows.map(r => `<tr><td>${monthName(r.m)}</td><td>${esc(r.act)}</td><td class="r">${r.amt ? php(r.amt) : "—"}</td></tr>`).join("")}
         <tr class="pd-total"><td></td><td>Post Construction Total:</td><td class="r">${php(t.postRows.reduce((a, r) => a + (r.amt || 0), 0))}</td></tr></tbody></table>
       <p class="pd-closing">${esc(c.closing)}</p>
-      <div class="pd-sign"><div><span class="small">Prepared by:</span><span class="sline"></span><b>${esc(c.signatory)}</b></div>
-        <div>${accepted ? `<span class="accepted">${attached ? "Acknowledged" : "Accepted"} online by ${esc(p.accepted_name)}</span>` : ""}<span class="sline"></span><b>Client/Owner${attached ? " (acknowledged)" : ""}</b><i>Date: ${accepted && p.responded_at ? longDate(p.responded_at.slice(0, 10)) : "_____________"}</i></div></div>
+      <div class="pd-sign"><div><span class="small">Prepared by:</span>${p.status !== "draft" ? ownerSigImg() : ""}<span class="sline"></span><b>${esc(c.signatory)}</b></div>
+        <div>${accepted ? `<span class="accepted">${attached ? "Acknowledged" : "Accepted"} online by ${esc(p.accepted_name)}${p.accepted_sig_at ? ", " + fmtDT(p.accepted_sig_at) : ""}</span>` : ""}${accepted ? sigImg(p.accepted_sig) : ""}<span class="sline"></span><b>Client/Owner${attached ? " (acknowledged)" : ""}</b><i>Date: ${accepted && p.responded_at ? longDate(p.responded_at.slice(0, 10)) : "_____________"}</i></div></div>
     </div>
     <footer class="pd-foot"><div><b>Contact us :</b><span>☎ 0945 681 0515</span><span>ⓕ https://www.facebook.com/ldm.designbuild</span><span>✉ ldmengineeringdesign@gmail.com</span></div>
       <div class="r"><b>LDM Construction OPC</b><span>2F Mandaue Foam Bldg, Shaw Boulevard</span><span>Addition Hills, Mandaluyong City</span></div></footer>

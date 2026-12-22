@@ -150,7 +150,7 @@ function vPayReq() {
     ${m.request_note ? `<section><h3>Note</h3><p class="pre">${esc(m.request_note)}</p></section>` : ""}
     <section><h3>Payment details</h3><dl class="pd-bank preq-bank"><dt>Bank name</dt><dd>: ${esc(bank.name)}</dd><dt>Account name</dt><dd>: ${esc(bank.account_name)}</dd><dt>Account no.</dt><dd>: ${esc(bank.account_no)}</dd></dl>
       <p class="small" style="margin:8px 0 0">Please send the deposit slip or transfer confirmation to LDM after payment so we can issue your receipt.</p></section>
-    <footer class="rd-foot"><div><span>Prepared by</span><b>Engr. Lester D. Miranda</b><span>LDM Construction OPC</span></div><div><span>Received by (client)</span><b>&nbsp;</b><span>Signature over printed name and date</span></div></footer>
+    <footer class="rd-foot"><div><span>Prepared by</span>${m.status && m.status !== "scheduled" ? ownerSigImg() : ""}<b>Engr. Lester D. Miranda</b><span>LDM Construction OPC</span></div><div><span>Received by (client)</span><b>&nbsp;</b><span>Signature over printed name and date</span></div></footer>
     <p class="rd-addr">LDM Construction OPC · 2F Mandaue Foam Bldg, Shaw Boulevard, Addition Hills, Mandaluyong City</p>
   </article>`;
 }

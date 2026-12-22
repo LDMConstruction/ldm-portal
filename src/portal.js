@@ -336,7 +336,7 @@ function vReport() {
     ${sec("Work accomplished this week", r.activities)}${sec("Plan for next week", r.next_week)}${sec("Issues and concerns", r.issues)}
     ${photos === undefined ? `<p class="muted small">Loading photos…</p>` : photos.length ? `<section><h3>Site photos</h3><div class="rd-photos">${photos.map(ph => `<figure>${ph.url ? `<img src="${esc(ph.url)}" alt="${esc(ph.caption || "Site photo")}">` : ""}${ph.caption ? `<figcaption>${esc(ph.caption)}</figcaption>` : ""}</figure>`).join("")}</div></section>` : ""}
     <footer class="rd-foot"><div><span>Prepared by</span><b>${esc(nameOf(r.created_by))}</b>${r.submitted_at ? `<span>${fmtD(r.submitted_at.slice(0, 10))}</span>` : ""}</div>
-      <div><span>Approved by</span><b>${r.status === "approved" ? esc(nameOf(r.approved_by)) : "—"}</b>${r.approved_at ? `<span>${fmtD(r.approved_at.slice(0, 10))}</span>` : ""}</div></footer>
+      <div><span>Approved by</span>${r.status === "approved" ? ownerSigImg() : ""}<b>${r.status === "approved" ? esc(nameOf(r.approved_by)) : "—"}</b>${r.approved_at ? `<span>${fmtD(r.approved_at.slice(0, 10))}</span>` : ""}</div></footer>
     <p class="rd-addr">LDM Construction OPC · 2F Mandaue Foam Bldg, Shaw Boulevard, Addition Hills, Mandaluyong City</p>
   </article>`;
 }
