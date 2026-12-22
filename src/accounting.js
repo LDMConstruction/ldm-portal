@@ -38,17 +38,24 @@ function acctSync() {
 /* ---------- money helpers ---------- */
 const inMonth = (d, m) => (d || "").startsWith(m);
 const cashOutCosts = c => c.paidFrom !== "client";   // costs the client paid directly never left LDM's account
+// Cost plus: what the client sends for the works (and what is spent from it) is the client's fund, kept apart from LDM's own money.
+// Same rule as the project figures: construction stage money, or all of it when the project has no design contract.
+function cpFundProject(id) { const p = S.projects.find(x => x.id === id); return p && p.contractType === "cost_plus" ? p : null; }
+function isFundCol(c) { const p = cpFundProject(c.projectId); return !!p && (!(+p.designContract) || c.stage !== "Design"); }
+function isFundCost(c) { const p = cpFundProject(c.projectId); return !!p && (!(+p.designContract) || stageOf(c) !== "Design"); }
 function acctMonthFigures(m) {
-  const cin = S.collections.filter(c => inMonth(c.date, m)).reduce((a, c) => a + colCash(c), 0);
-  const costs = S.costs.filter(c => inMonth(c.date, m) && cashOutCosts(c)).reduce((a, c) => a + (+c.amount || 0), 0);
+  const mc = S.collections.filter(c => inMonth(c.date, m)), mk = S.costs.filter(c => inMonth(c.date, m) && cashOutCosts(c));
+  const cin = mc.filter(c => !isFundCol(c)).reduce((a, c) => a + colCash(c), 0), cpIn = mc.filter(isFundCol).reduce((a, c) => a + colCash(c), 0);
+  const costs = mk.filter(c => !isFundCost(c)).reduce((a, c) => a + (+c.amount || 0), 0), cpOut = mk.filter(isFundCost).reduce((a, c) => a + (+c.amount || 0), 0);
+  const fee = S.costs.filter(c => inMonth(c.date, m) && isFundCost(c) && !NO_FEE_CATS.includes(c.category)).reduce((a, c) => a + (+c.amount || 0) * (+cpFundProject(c.projectId).feePct || 0) / 100, 0);
   const pay = typeof payMonthTotals === "function" ? payMonthTotals(m) : null;
-  return { cin, costs, payroll: pay ? pay.cost : 0, out: costs + (pay ? pay.cost : 0), pay };
+  return { cin, cpIn, costs, cpOut, fee, payroll: pay ? pay.cost : 0, out: costs + (pay ? pay.cost : 0), pay };
 }
 
 /* ---------- Accounting Overview ---------- */
 function vAcct() {
   const m = S.acctMonth, y = m.slice(0, 4), mName = MONTHS[+m.slice(5) - 1], f = acctMonthFigures(m);
-  const yearMonths = MONTHS.map((n, i) => { const k = `${y}-${String(i + 1).padStart(2, "0")}`, x = acctMonthFigures(k); return { n, k, cin: x.cin, out: x.out }; });
+  const yearMonths = MONTHS.map((n, i) => { const k = `${y}-${String(i + 1).padStart(2, "0")}`, x = acctMonthFigures(k); return { n, k, cin: x.cin, out: x.out, cpIn: x.cpIn, cpOut: x.cpOut, fee: x.fee }; });
   const yin = yearMonths.reduce((a, r) => a + r.cin, 0), yout = yearMonths.reduce((a, r) => a + r.out, 0);
   const book = S.projects.filter(p => p.status !== "Proposal"), F = book.map(p => fin(p));
   const cashProfit = F.reduce((a, x) => a + (x.cash ? x.cash.t : 0), 0), payAll = typeof payCostSince === "function" ? payCostSince("") : 0;
@@ -66,13 +73,14 @@ function vAcct() {
   const link = (h, t) => `<p class="small" style="margin:10px 0 0"><a href="#${h}">${t} →</a></p>`;
   const row = (l, v, cls) => `<tr><td class="${cls || ""}">${l}</td><td class="num ${cls || ""}">${v}</td></tr>`;
   const max = Math.max(1, ...yearMonths.map(r => Math.max(r.cin, r.out)));
-  const chart = `<div class="bars" role="img" aria-label="Cash in and cash out by month, ${y}">${yearMonths.map(r => `<div title="${r.n}: in ${peso(r.cin)}, out ${peso(r.out)}" class="${r.k === m ? "cur" : ""}"><i style="height:${r.cin / max * 100}%"></i><s style="height:${r.out / max * 100}%"></s><span>${r.n.slice(0, 1)}</span></div>`).join("")}</div>
-    <p class="small muted" style="margin:24px 0 0"><span class="lg in"></span>Cash in ${peso(yin)} <span class="lg out"></span>Cash out ${peso(yout)} · net ${peso(yin - yout)} in ${y}</p>`;
+  const chart = `<div class="bars" role="img" aria-label="LDM cash in and cash out by month, ${y}">${yearMonths.map(r => `<div title="${r.n}: in ${peso(r.cin)}, out ${peso(r.out)}" class="${r.k === m ? "cur" : ""}"><i style="height:${r.cin / max * 100}%"></i><s style="height:${r.out / max * 100}%"></s><span>${r.n.slice(0, 1)}</span></div>`).join("")}</div>
+    <p class="small muted" style="margin:24px 0 0"><span class="lg in"></span>LDM cash in ${peso(yin)} <span class="lg out"></span>LDM cash out ${peso(yout)} · net ${peso(yin - yout)} in ${y}${(() => { const a = yearMonths.reduce((t, r) => t + r.cpIn, 0), b = yearMonths.reduce((t, r) => t + r.cpOut, 0), fe = yearMonths.reduce((t, r) => t + r.fee, 0); return a || b ? `<br>Cost plus client funds, not in the chart: received ${peso(a)}, spent ${peso(b)}, PM fee earned ${peso(fe)}` : ""; })()}</p>`;
   return `<div class="head"><div><h1>Accounting Overview</h1><p class="sub">${mName} ${y} at a glance. Each box links to its page.</p></div>${acctPeriod()}</div>
   <div class="grid-tiles">
-    <div class="tile hi"><span class="k">Cash in, ${mName}</span><span class="v">${peso(f.cin)}</span><span class="h">collections received, VAT included, less WTH · ${pesoS(yin)} in ${y}</span></div>
-    <div class="tile"><span class="k">Cash out, ${mName}</span><span class="v">${peso(f.out)}</span><span class="h">costs ${pesoS(f.costs)} · payroll ${pesoS(f.payroll)}</span></div>
-    <div class="tile"><span class="k">Net cash, ${mName}</span><span class="v ${f.cin - f.out < 0 ? "neg" : "pos"}">${peso(f.cin - f.out)}</span><span class="h">cash in less cash out</span></div>
+    <div class="tile hi"><span class="k">LDM cash in, ${mName}</span><span class="v">${peso(f.cin)}</span><span class="h">design and construction collections, VAT included, less WTH · cost plus funds not included · ${pesoS(yin)} in ${y}</span></div>
+    <div class="tile"><span class="k">LDM cash out, ${mName}</span><span class="v">${peso(f.out)}</span><span class="h">costs ${pesoS(f.costs)} · payroll ${pesoS(f.payroll)} · cost plus spending not included</span></div>
+    <div class="tile"><span class="k">LDM net cash, ${mName}</span><span class="v ${f.cin - f.out < 0 ? "neg" : "pos"}">${peso(f.cin - f.out)}</span><span class="h">cash in less cash out${f.fee ? ` · plus PM fee earned ${pesoS(f.fee)}, still in the cost plus funds until you take it` : ""}</span></div>
+    ${f.cpIn || f.cpOut || funds ? `<div class="tile"><span class="k">Cost plus client funds, ${mName}</span><span class="v">${peso(f.cpIn - f.cpOut)}</span><span class="h">received ${pesoS(f.cpIn)} · spent on the works ${pesoS(f.cpOut)} · the client's money, not LDM's · on hand now ${pesoS(funds)}</span></div>` : ""}
     <div class="tile"><span class="k">Profit from collections</span><span class="v ${cashProfit < 0 ? "neg" : ""}">${peso(cashProfit)}</span><span class="h">to date, all projects${payAll ? ` · less payroll ${pesoS(payAll)} = <b>${pesoS(cashProfit - payAll)}</b>` : ""}</span></div>
   </div>
   <div class="two" style="margin-top:16px">
@@ -87,7 +95,7 @@ function vAcct() {
   <div class="two" style="margin-top:16px">
     <div class="card"><h2>Taxes, ${mName}</h2><table><tbody>${row("12% VAT collected", peso(vat))}${row("2% withheld by clients", peso(wht))}
       ${row("BIR Form 2307 still to receive", pend.length ? `<b>${pend.length} form${pend.length > 1 ? "s" : ""} · ${peso(pendAmt)}</b>` : "none", pend.length ? "neg" : "")}${row("Costs with sales invoice", `${peso(si)} of ${peso(mAll)}`)}</tbody></table>${link("taxes", "Taxes")}</div>
-    <div class="card"><h2>Cash in vs cash out, ${y}</h2>${chart}</div>
+    <div class="card"><h2>LDM cash in vs cash out, ${y}</h2>${chart}</div>
   </div>`;
 }
 
