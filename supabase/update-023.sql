@@ -25,6 +25,9 @@ returns text language sql stable security definer set search_path = public as $$
 $$;
 grant execute on function public.owner_signature() to anon, authenticated;
 
+-- A proposal can carry a construction ball park estimate (first added in update-007; added here too in case that step was skipped)
+alter table public.proposals add column if not exists ballpark_id uuid references public.proposals (id) on delete set null;
+
 -- signatures kept on documents
 alter table public.payslips add column if not exists sig_image text;
 alter table public.progress_billings add column if not exists client_sig text;
