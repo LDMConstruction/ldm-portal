@@ -235,7 +235,7 @@ function vPayRun() {
         : `<td class="num">${c.ot || c.bonus || c.absent ? peso(c.ot + c.bonus - c.absent) : "–"}</td>`}
       <td class="num">${c.allow ? peso(c.allow) : "–"}${c.allowTax ? `<div class="small muted">${peso(c.allowTax)} taxed</div>` : ""}</td>
       <td class="num">${c.eeDed ? "(" + peso(c.eeDed) + ")" : "–"}${c.eeByCompany ? `<div class="small muted">company covers ${peso(c.eeByCompany)}</div>` : ""}</td>
-      <td class="num">${draft ? `${num("wht_override", a.wht_override, `placeholder="${c.whtAuto}"`)}<div class="small muted">${a.wht_override !== undefined && a.wht_override !== "" ? "typed" : "computed"}</div>` : (c.wht ? "(" + peso(c.wht) + ")" : "–")}</td>
+      <td class="num">${draft ? `${num("wht_override", a.wht_override, `placeholder="${c.wht}"`)}<div class="small muted">${a.wht_override !== undefined && a.wht_override !== "" ? "typed" : (paySetupOf(s.user_id) || {}).wht_mode === "fixed" ? "fixed in pay setup" : "computed"}</div>` : (c.wht ? "(" + peso(c.wht) + ")" : "–")}</td>
       <td class="num">${draft ? num("other_ded", a.other_ded) + `<input class="tin" data-adj="other_note" data-id="${s.id}" placeholder="e.g. cash advance" value="${esc(a.other_note || "")}" style="margin-top:4px">` : (c.otherDed ? "(" + peso(c.otherDed) + ")" + (c.other_note ? `<div class="small muted">${esc(c.other_note)}</div>` : "") : "–")}</td>
       ${draft ? "" : `<td>${slipChip(s, r)}${s.employee_note ? `<div class="small">${esc(s.employee_note)}</div>` : ""}<div><a href="#" class="small" data-a="pay-slip" data-id="${s.id}">Payslip</a></div></td>`}</tr>`; }).join("")}
   </tbody><tfoot><tr><td>${t.n} ${t.n === 1 ? "person" : "people"}</td><td class="num">${peso(t.net || 0)}</td><td class="num">${peso(sl.reduce((a, s) => a + slipCalc(s).basic, 0))}</td><td colspan="${draft ? 3 : 1}"></td><td></td><td class="num">(${peso(t.eeDed || 0)})</td><td class="num">(${peso(t.wht || 0)})</td><td></td>${draft ? "" : "<td></td>"}</tr></tfoot></table>
@@ -271,7 +271,8 @@ function pay13Compute(setup, year, adj) {
   const amount = has("amount") ? pr2(adj.amount) : auto, otherBonus = has("other_bonus") ? pr2(adj.other_bonus) : e.bonuses;
   const free = pr2(Math.min(amount, Math.max(0, PAY13_CAP - otherBonus))), taxed = pr2(amount - free);
   const mo = payCompute(setup, "month", {}), moTaxable = pr2(mo.taxable * (mo.sched === "semi" ? 2 : 1));
-  const whtAuto = taxed ? pr2(payWht(moTaxable + taxed, "monthly") - payWht(moTaxable, "monthly")) : 0;
+  const noWht = setup.wht_mode === "fixed" && !(+setup.wht_fixed); // withholding tax set to ₱0 in the pay setup: none on the 13th month either
+  const whtAuto = taxed && !noWht ? pr2(payWht(moTaxable + taxed, "monthly") - payWht(moTaxable, "monthly")) : 0;
   const wht = has("wht_override") ? pr2(adj.wht_override) : whtAuto, otherDed = pr2(adj.other_ded);
   const net = pr2(amount - wht - otherDed);
   return { kind: "13th", year, earned: e.total, est: e.est, auto, amount, otherBonus, free, taxed, whtAuto, wht, otherDed, other_note: adj.other_note || "",
@@ -306,7 +307,7 @@ function vPay13Run(r) {
       <td class="num">${draft ? num(s, "amount", a.amount, c.auto) + `<div class="small muted">${a.amount !== undefined && a.amount !== "" ? "typed" : "÷ 12"}</div>` : peso(c.amount)}</td>
       <td class="num">${draft ? num(s, "other_bonus", a.other_bonus, c.otherBonus) : peso(c.otherBonus)}</td>
       <td class="num">${peso(c.free)}</td><td class="num">${c.taxed ? peso(c.taxed) : "–"}</td>
-      <td class="num">${draft ? num(s, "wht_override", a.wht_override, c.whtAuto) : c.wht ? "(" + peso(c.wht) + ")" : "–"}</td>
+      <td class="num">${draft ? num(s, "wht_override", a.wht_override, c.wht) : c.wht ? "(" + peso(c.wht) + ")" : "–"}</td>
       <td class="num">${draft ? num(s, "other_ded", a.other_ded, "") + `<input class="tin" data-adj="other_note" data-id="${s.id}" placeholder="e.g. cash advance" value="${esc(a.other_note || "")}" style="margin-top:4px">` : c.otherDed ? "(" + peso(c.otherDed) + ")" : "–"}</td>
       ${draft ? "" : `<td>${slipChip(s, r)}${s.employee_note ? `<div class="small">${esc(s.employee_note)}</div>` : ""}</td>`}</tr>`; }).join("") || `<tr><td colspan="9" class="empty">No one is due a 13th month pay.</td></tr>`}
   </tbody><tfoot><tr><td>${t.n} ${t.n === 1 ? "person" : "people"}</td><td class="num">${peso(t.net || 0)}</td><td></td><td class="num">${peso(t.gross || 0)}</td><td colspan="3"></td><td class="num">(${peso(t.wht || 0)})</td><td></td>${draft ? "" : "<td></td>"}</tr></tfoot></table>
