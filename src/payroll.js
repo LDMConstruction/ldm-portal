@@ -78,31 +78,58 @@ async function payLoad() {
       sb.from("payroll_runs").select("*").order("period_start", { ascending: false }), sb.from("payslips").select("*")]);
     const err = st.error || runs.error || slips.error;
     if (err) { S.payErr = /pay_setup|payroll_runs|payslips|relation|does not exist|schema cache/i.test(err.message || "") ? "missing" : friendly(err); S.pay = { setup: [], runs: [], slips: [] }; }
-    else { S.payErr = ""; S.pay = { setup: st.data || [], runs: runs.data || [], slips: slips.data || [] }; if (own) await payAutoDrafts(); }
-  } finally { S.payLoading = false; }
+    else { S.payErr = ""; S.pay = { setup: st.data || [], runs: runs.data || [], slips: slips.data || [] };
+      if (own) try { await payAutoDrafts(S.payForceNext); } catch (e) { toast("Couldn't prepare the draft payroll: " + friendly(e)); } finally { S.payForceNext = false; } }
+  } catch (e) { S.payErr = friendly(e); if (!S.pay) S.pay = { setup: [], runs: [], slips: [] }; }
+  finally { S.payLoading = false; }
   render();
 }
-/* Draft payslips are prepared 3 days before each pay date, for everyone active and due on that cutoff. */
-async function payAutoDrafts() {
-  const act = S.pay.setup.filter(x => x.active && +x.monthly_basic > 0); if (!act.length) return;
-  const first = act.reduce((a, x) => (x.start_date || "9999") < a ? x.start_date : a, "9999-12-31");
-  const soon = new Date(); soon.setDate(soon.getDate() + 3); const soonIso = ymd(soon);
-  const from = ym(new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1)); // at most last month: no long backfill
+/* Draft payslips are prepared 3 days before each pay date (or right away with "Prepare it now").
+   Every time payroll loads, draft runs are brought in line with the current pay setup: people who are
+   no longer due are removed, people newly due are added, and amounts always follow the setup until approved. */
+const payDue = c => S.pay.setup.filter(x => x.active && +x.monthly_basic > 0 && (x.start_date || "") <= c.end && (x.schedule !== "monthly" || c.half === 2));
+const cutOf = r => ({ start: r.period_start, end: r.period_end, pay: r.pay_date, half: r.period_start.slice(8) === "01" ? 1 : 2 });
+function payNextCutoff() { // the first cutoff that has no run yet and has someone due
+  const act = S.pay.setup.filter(x => x.active && +x.monthly_basic > 0); if (!act.length) return null;
+  const first = act.reduce((a, x) => (x.start_date || "9999") < a ? x.start_date : a, "9999-12-31"), now = ym(new Date());
+  const fromYm = first.slice(0, 7) > now ? first.slice(0, 7) : now;
+  const [y, m] = fromYm.split("-").map(Number), to = ym(new Date(y, m + 1, 1));
+  return payCutoffs(fromYm, to).find(c => c.end >= first && c.end >= ymd(new Date(Date.now() - 16 * 864e5)) && payDue(c).length && !S.pay.runs.find(r => r.period_start === c.start && r.period_end === c.end)) || null;
+}
+async function payEnsureRun(c) {
+  let run = S.pay.runs.find(r => r.period_start === c.start && r.period_end === c.end);
+  if (!run) { const r = await sb.from("payroll_runs").insert({ period_start: c.start, period_end: c.end, pay_date: c.pay, status: "draft" }).select().single();
+    if (r.error) throw r.error; run = r.data; S.pay.runs.unshift(run); }
+  return run;
+}
+async function paySyncRun(run) {
+  if (run.status !== "draft") return 0;
+  const c = cutOf(run), due = payDue(c), dueIds = new Set(due.map(x => x.user_id)); let changed = 0;
+  for (const sl of runSlips(run.id).filter(x => !dueIds.has(x.user_id))) { // not on payroll, not due on this cutoff, or not started yet
+    const r = await sb.from("payslips").delete().eq("id", sl.id); if (r.error) throw r.error;
+    S.pay.slips = S.pay.slips.filter(x => x.id !== sl.id); changed++; }
+  for (const x of due) if (!S.pay.slips.find(sl => sl.run_id === run.id && sl.user_id === x.user_id)) {
+    const calc = payCompute(x, x.schedule === "monthly" ? "month" : c.half === 1 ? "first" : "second", {});
+    const r = await sb.from("payslips").insert({ run_id: run.id, user_id: x.user_id, data: { adj: {}, calc }, net: calc.net, status: "draft" }).select().single();
+    if (r.error) throw r.error; S.pay.slips.push(r.data); changed++; }
+  if (!runSlips(run.id).length) { const r = await sb.from("payroll_runs").delete().eq("id", run.id); if (!r.error) S.pay.runs = S.pay.runs.filter(x => x.id !== run.id); }
+  return changed;
+}
+async function payAutoDrafts(forceNext) {
+  const act = S.pay.setup.filter(x => x.active && +x.monthly_basic > 0);
   let made = 0;
-  for (const c of payCutoffs(from > first.slice(0, 7) ? from : first.slice(0, 7), ym(soon))) {
-    if (c.pay > soonIso || c.end < first) continue;
-    const due = act.filter(x => (x.start_date || "") <= c.end && (x.schedule === "semi" || c.half === 2));
-    if (!due.length) continue;
-    let run = S.pay.runs.find(r => r.period_start === c.start && r.period_end === c.end);
-    if (!run) { const r = await sb.from("payroll_runs").insert({ period_start: c.start, period_end: c.end, pay_date: c.pay, status: "draft" }).select().single();
-      if (r.error) continue; run = r.data; S.pay.runs.unshift(run); made++; }
-    if (run.status !== "draft") continue;
-    for (const x of due) if (!S.pay.slips.find(s => s.run_id === run.id && s.user_id === x.user_id)) {
-      const part = x.schedule === "monthly" ? "month" : c.half === 1 ? "first" : "second", calc = payCompute(x, part, {});
-      const r = await sb.from("payslips").insert({ run_id: run.id, user_id: x.user_id, data: { adj: {}, calc }, net: calc.net, status: "draft" }).select().single();
-      if (!r.error) S.pay.slips.push(r.data); }
+  if (act.length) {
+    const first = act.reduce((a, x) => (x.start_date || "9999") < a ? x.start_date : a, "9999-12-31");
+    const soon = new Date(); soon.setDate(soon.getDate() + 3); const soonIso = ymd(soon);
+    const from = ym(new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1)); // at most last month: no long backfill
+    for (const c of payCutoffs(from > first.slice(0, 7) ? from : first.slice(0, 7), ym(soon))) {
+      if (c.pay > soonIso || c.end < first || !payDue(c).length) continue;
+      if (!S.pay.runs.find(r => r.period_start === c.start && r.period_end === c.end)) { await payEnsureRun(c); made++; }
+    }
+    if (forceNext) { const c = payNextCutoff(); if (c) { await payEnsureRun(c); made++; } }
   }
-  if (made) toast(`${made} new draft payroll${made > 1 ? "s" : ""} ready for your approval`);
+  for (const run of S.pay.runs.filter(r => r.status === "draft")) await paySyncRun(run);
+  if (made) toast(`${made} draft payroll${made > 1 ? "s" : ""} ready for your approval`);
 }
 const paySetupOf = uid => (S.pay && S.pay.setup.find(x => x.user_id === uid)) || null;
 const runSlips = id => (S.pay ? S.pay.slips.filter(s => s.run_id === id) : []);
@@ -136,6 +163,9 @@ function vPayroll() {
   return head(`Salaries for portal employees and you. Salaries count as company overhead. Only you see this page.`,
     `${typeof acctPeriod === "function" ? acctPeriod() : ""}<button class="btn" data-a="pay-setup">Employees & pay</button>`) + `
   ${drafts.length ? drafts.map(r => { const t = runTotals(r.id); return `<div class="card dlremind"><div><b>${payLabel(r)} payroll is ready for your approval</b><span class="small muted">${t.n} payslip${t.n > 1 ? "s" : ""} · net pay ${peso(t.net)} · pay date ${fmtD(r.pay_date)}</span></div><a href="#" class="btn primary sm" data-a="pay-run" data-id="${r.id}">Review and approve</a></div>`; }).join("") : ""}
+  ${(() => { const c = people.length ? payNextCutoff() : null; if (!c) return "";
+    const ready = new Date(c.pay + "T00:00:00"); ready.setDate(ready.getDate() - 3);
+    return `<div class="card dlremind" style="border-left-color:var(--brand)"><div><b>Next payroll: ${payLabel({ period_start: c.start, period_end: c.end })}</b><span class="small muted">Pay date ${fmtD(c.pay)} · ${payDue(c).length} ${payDue(c).length === 1 ? "person" : "people"} · the draft appears on its own on ${fmtD(ymd(ready))}</span></div><a href="#" class="btn sm" data-a="pay-prepare">Prepare it now</a></div>`; })()}
   ${!people.length ? `<div class="card"><p style="margin:0">Start by setting each person's pay in <a href="#" data-a="pay-setup"><b>Employees & pay</b></a>, you included. Draft payslips are then prepared automatically before every pay date.</p></div>` : ""}
   <div class="grid-tiles">
     <div class="tile hi"><span class="k">Payroll, ${mName}</span><span class="v">${peso(mt.net || 0)}</span><span class="h">net pay · ${mt.runs || 0} approved run${mt.runs === 1 ? "" : "s"}</span></div>
@@ -262,13 +292,14 @@ document.addEventListener("click", async e => {
   try {
     if (a === "pay-setup") { S.payView = "setup"; S.payRun = ""; location.hash = "payroll"; render(); window.scrollTo(0, 0); }
     else if (a === "pay-back") { S.payView = ""; S.payRun = ""; S.paySlip = ""; location.hash = IS("owner") ? "payroll" : "payslips"; render(); window.scrollTo(0, 0); }
+    else if (a === "pay-prepare") { el.disabled = true; S.payForceNext = true; S.pay = null; await payLoad(); }
     else if (a === "pay-run") { S.payRun = id; S.payView = ""; location.hash = "payroll"; render(); window.scrollTo(0, 0); }
     else if (a === "pay-slip") { S.paySlip = id; location.hash = "payslip"; render(); window.scrollTo(0, 0); }
     else if (a === "pay-save-setup") {
       const card = el.closest(".paycard"), row = { user_id: id, updated_at: new Date().toISOString() };
       card.querySelectorAll("[data-pf]").forEach(x => { const k = x.dataset.pf; row[k] = x.type === "checkbox" ? x.checked : ["monthly_basic", "allowance", "contrib_ee_pct", "wht_fixed"].includes(k) ? +x.value || 0 : x.value; });
       if (!row.start_date) row.start_date = ymd(new Date());
-      el.disabled = true; await q(sb.from("pay_setup").upsert(row)); toast("Saved " + payName(id) + "'s pay");
+      el.disabled = true; await q(sb.from("pay_setup").upsert(row)); toast("Saved " + payName(id) + "'s pay. Draft payrolls are updated; approved ones keep their amounts.");
       S.pay = null; await payLoad();
     }
     else if (a === "pay-approve" || a === "pay-unapprove" || a === "pay-paid" || a === "pay-unpaid") {
