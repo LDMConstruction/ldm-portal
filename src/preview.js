@@ -24,7 +24,7 @@ function pvClientData(pid) {
   const cols = S.collections.filter(own), costs = S.costs.filter(c => own(c) && c.paidFrom === "client");
   return {
     projects: pvClone([p]),
-    summary: [{ project_id: pid, contract: p.designContract + p.constructionContract, design_contract: p.designContract, construction_contract: p.constructionContract,
+    summary: [{ project_id: pid, contract: p.designContract + p.constructionContract, design_contract: p.designContract, construction_contract: p.constructionContract, design_discount: +p.designDiscount || 0, construction_discount: +p.constructionDiscount || 0,
       paid: cols.reduce((a, c) => a + c.amount, 0), reimbursed: costs.filter(c => c.reimbursed).reduce((a, c) => a + c.amount, 0), reimbursement_pending: costs.filter(c => !c.reimbursed).reduce((a, c) => a + c.amount, 0) }],
     collections: cols,
     reports: S.reports.filter(r => r.project_id === pid && r.status === "approved"),

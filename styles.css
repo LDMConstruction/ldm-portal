@@ -777,3 +777,4 @@ nav a .n:not(:empty) { display: inline-block; min-width: 18px; padding: 1px 6px;
   body.printing-slips .qsheet:last-child { break-after: auto; }
 }
 .dlremind .team-sig { height: 40px; max-width: 160px; margin-left: auto; }
+.ctr-disc { margin: -2px 0 0; color: var(--accent); }

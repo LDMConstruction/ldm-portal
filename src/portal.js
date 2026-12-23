@@ -490,18 +490,19 @@ function vHome() {
         </div>
         <div style="display:flex;flex-direction:column;gap:12px">
           ${(() => { const pays0 = S.collections.filter(c => c.projectId === p.id);
-            const parts = [["Design contract", Math.max(0, num(sm.design_contract) - billDisc(p.id, "Design")), pays0.filter(c => c.stage === "Design").reduce((a, c) => a + c.amount, 0)],
-                           ["Construction contract", Math.max(0, num(sm.construction_contract) - billDisc(p.id, "Construction")), pays0.filter(c => c.stage !== "Design").reduce((a, c) => a + c.amount, 0)]];
+            const dD = num(sm.design_discount) + billDisc(p.id, "Design"), dC = num(sm.construction_discount) + billDisc(p.id, "Construction"); // every discount on each contract
+            const parts = [["Design contract", Math.max(0, num(sm.design_contract) - billDisc(p.id, "Design")), pays0.filter(c => c.stage === "Design").reduce((a, c) => a + c.amount, 0), dD],
+                           ["Construction contract", Math.max(0, num(sm.construction_contract) - billDisc(p.id, "Construction")), pays0.filter(c => c.stage !== "Design").reduce((a, c) => a + c.amount, 0), dC]];
             const LG = typeof ledgerFor === "function" ? ledgerFor(p.id) : null;
             if (LG) parts[1] = null;
             const cpCard = (LG ? [`<div class="ctr"><div class="ctr-h"><b>Construction · cost plus</b><span class="small muted">Direct cost + ${LG.feePct}% PM fee</span></div>
               <div class="ctr-n"><div><span>Costs to date</span><b>${peso(LG.total)}</b></div><div><span>PM fee</span><b>${peso(LG.fee)}</b></div><div><span>${LG.bal >= 0 ? "Cost balance" : "Advance on hand"}</span><b>${peso(Math.abs(LG.bal))}</b></div></div>
               ${LG.budget ? `<div class="dbar"><i style="width:${Math.min(100, LG.total / LG.budget * 100)}%"></i></div><span class="small muted">${Math.round(LG.total / LG.budget * 100)}% of the ${peso(LG.budget)} estimated budget used · </span>` : ""}<a href="#ledger" class="small">See every cost</a></div>`] : []).join("");
-            return parts.filter(Boolean).map(([label, ct, pd]) => `<div class="ctr"><div class="ctr-h"><b>${label}</b>${ct ? `<span class="small muted">${Math.round(pd / ct * 100)}% paid</span>` : ""}</div>
-              ${ct || pd ? `<div class="ctr-n"><div><span>Contract</span><b>${peso(ct)}</b></div><div><span>Paid</span><b>${peso(pd)}</b></div><div><span>Balance</span><b>${peso(ct - pd)}</b></div></div>
+            return parts.filter(Boolean).map(([label, ct, pd, dsc]) => `<div class="ctr"><div class="ctr-h"><b>${label}</b>${ct ? `<span class="small muted">${Math.round(pd / ct * 100)}% paid</span>` : ""}</div>
+              ${ct || pd ? `<div class="ctr-n"><div><span>Contract</span><b>${peso(ct)}</b></div><div><span>Paid</span><b>${peso(pd)}</b></div><div><span>Balance</span><b>${peso(ct - pd)}</b></div></div>${dsc > 0.005 ? `<p class="small ctr-disc">Contract price ${peso(ct + dsc)}, less ${peso(dsc)} discount</p>` : ""}
               <div class="dbar"><i style="width:${ct ? Math.min(100, pd / ct * 100) : 0}%"></i></div>` : `<span class="small muted">${label === "Construction contract" ? (() => { const bp = (S.clientProposals || []).find(x => x.project_id === p.id && x.kind === "Construction"), v = bp && bp.content && bp.content.finance ? bp.content.finance.construction : 0;
                 return v ? `Ball park estimate ${peso(v)}. The final price is agreed after the design.` : "To follow once the construction contract is signed."; })() : "Not part of this project."}</span>`}</div>`).join("") + cpCard +
-              (!LG && num(sm.design_contract) && num(sm.construction_contract) ? `<p class="small muted" style="margin:0">Total contract ${peso(contract)} · paid ${peso(paid)} · balance ${peso(contract - paid)}</p>` : ""); })()}
+              (!LG && num(sm.design_contract) && num(sm.construction_contract) ? `<p class="small muted" style="margin:0">Total contract ${peso(contract)} · paid ${peso(paid)} · balance ${peso(contract - paid)}${dD + dC > 0.005 ? ` · after ${peso(dD + dC)} discount` : ""}</p>` : ""); })()}
           <h3 class="sec" style="border:none;padding:0">Payment history</h3>
           ${pays.length ? `<table><thead><tr><th>Date</th><th>For</th><th>Type</th><th>Reference</th><th class="num">Amount</th></tr></thead><tbody>${pays.map(c => `<tr><td class="small">${fmtD(c.date)}</td><td class="small">${esc(c.stage)}</td><td class="small">${esc(c.type)}</td><td class="small">${esc(c.reference)}</td><td class="num">${peso(c.amount)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">No payments recorded yet.</div>`}
           ${(() => { const rb = S.costs.filter(c => c.projectId === p.id && c.paidFrom === "client"); if (!rb.length || (typeof ledgerFor === "function" && ledgerFor(p.id))) return ""; const pend = rb.filter(c => !c.reimbursed).reduce((a, c) => a + c.amount, 0);
