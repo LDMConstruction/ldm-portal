@@ -265,7 +265,7 @@ function vSchedule() {
   if (S.schedNew) return schNewPage();
   const s0 = schOf(S.schedId); if (!s0) return `<div class="empty">Schedule not found. <a href="#schedules">Back to schedules</a></div>`;
   const p = schProj(s0.project_id), editable = schEditable(s0);
-  if (editable && (!SD || SD.id !== s0.id)) { SD = JSON.parse(JSON.stringify(s0)); SD_DIRTY = false; }
+  if (editable && (!SD || SD.id !== s0.id)) { SD = JSON.parse(JSON.stringify(s0)); SD_DIRTY = false; schHistReset(); }
   const s = editable ? SD : s0, stt = SCH_STAT[s.status] || ["", "draft"];
   if (S.schedPreview === s.id) { schReadCrit(); return schClientView(s, true); }
   const c = schCPM(s), crit = s.criteria || {};
@@ -287,8 +287,8 @@ function vSchedule() {
         <label class="f" for="sg-wd">Work days<select id="sg-wd"><option value="6" ${+crit.workdays !== 5 ? "selected" : ""}>Mon to Sat</option><option value="5" ${+crit.workdays === 5 ? "selected" : ""}>Mon to Fri</option></select></label>
         <label class="f" for="sg-hol">Holidays<select id="sg-hol"><option value="regular" ${crit.holidays === "regular" ? "selected" : ""}>Skip PH regular holidays</option><option value="all" ${crit.holidays === "all" ? "selected" : ""}>Skip regular and special holidays</option><option value="none" ${crit.holidays === "none" ? "selected" : ""}>Work through holidays</option></select></label></div>
       <div class="f" style="margin-top:10px">Scope (the project's construction phases)<div class="chips">${phs.filter(ph => ap.has(ph)).map(ph => `<button type="button" class="chip ${(crit.scope || []).includes(ph) ? "on" : ""}" data-a="sg-scope" data-ph="${esc(ph)}">${esc(phaseName(p, ph))}</button>`).join("")}</div></div>
-      <div class="row" style="margin-top:12px"><button class="btn teal" data-a="sg-gen">${s.lines.length ? "Generate again" : "Generate schedule"}</button><span class="small muted">${s.lines.length ? "Lines you moved or changed by hand are kept. " : ""}Tasks are linked by the critical path method; works overlap where they can.</span></div></div>
-    ${s.lines.length ? `<div class="sg-tool">${modeSeg}<span class="small muted">Drag a bar to move it, drag its right end to change the work days, or click a line's name to edit its dates and links. ↑ ↓ move · ✕ remove.</span></div>
+      <div class="row" style="margin-top:12px">${s.lines.length ? "" : schUndoBtns()}<button class="btn teal" data-a="sg-gen">${s.lines.length ? "Generate again" : "Generate schedule"}</button><span class="small muted">${s.lines.length ? "Lines you moved or changed by hand are kept. " : ""}Tasks are linked by the critical path method; works overlap where they can.</span></div></div>
+    ${s.lines.length ? `<div class="sg-tool">${modeSeg}${schUndoBtns()}<span class="small muted">Drag a bar to move it, drag its right end to change the work days, or click a line's name to edit its dates and links. ↑ ↓ move · ✕ remove.</span></div>
     ${schSummary(s, c)}${schChart(s, { edit: true })}` : `<div class="card"><div class="empty">Set the criteria, then click Generate schedule.</div></div>`}${history}`;
   }
   // read-only for the team: waiting for the client, approved (with actual progress), or an old revision
@@ -519,7 +519,27 @@ function schReadCrit() {
   if (!SD) return; const g = id => (document.getElementById(id) || {}).value, c = SD.criteria = SD.criteria || {};
   if (g("sg-start") !== undefined) Object.assign(c, { start: g("sg-start") || c.start, area: +g("sg-area") || 0, storeys: +g("sg-storeys") || 1, months: +g("sg-months") || 0, workdays: +g("sg-wd") || 6, holidays: g("sg-hol") || "regular" });
 }
-const schDirty = () => { SD_DIRTY = true; };
+/* undo / redo: every edit to the draft is a step (up to 50) */
+const SCH_LBL = { "sg-scope": "changed the scope", "sg-gen": "generated the schedule", "sg-addstage": "added a stage", "sg-rename": "renamed a stage", "sg-stup": "moved a stage", "sg-stdn": "moved a stage",
+  "sg-stdel": "removed a stage", "sg-up": "moved a line", "sg-dn": "moved a line", "sg-del": "removed a line", "sg-linesave": "edited a line", "sg-linedel": "removed a line", "sg-sugadd": "added a line", "sg-addmissing": "added checklist items" };
+const SCH_HIST = { undo: [], redo: [], prev: null, label: "" };
+const schSnapOf = s => JSON.stringify({ criteria: s.criteria, stages: s.stages, lines: s.lines, _rm: s._rm || [] });
+function schHistReset() { SCH_HIST.undo = []; SCH_HIST.redo = []; SCH_HIST.prev = SD ? schSnapOf(SD) : null; }
+const schDirty = label => { SD_DIRTY = true; if (!SD) return; const now = schSnapOf(SD); if (SCH_HIST.prev && now !== SCH_HIST.prev) {
+  SCH_HIST.undo.push({ snap: SCH_HIST.prev, label: label || SCH_HIST.label || "change" }); if (SCH_HIST.undo.length > 50) SCH_HIST.undo.shift(); SCH_HIST.redo = []; } SCH_HIST.prev = now; };
+function schStep(dir) {
+  const from = dir === "undo" ? SCH_HIST.undo : SCH_HIST.redo, to = dir === "undo" ? SCH_HIST.redo : SCH_HIST.undo; if (!SD || !from.length) return;
+  const st = from.pop(); to.push({ snap: schSnapOf(SD), label: st.label });
+  const v = JSON.parse(st.snap); SD.criteria = v.criteria; SD.stages = v.stages; SD.lines = v.lines; SD._rm = v._rm; SCH_HIST.prev = st.snap; SD_DIRTY = true;
+  render(); toast(`${dir === "undo" ? "Undone" : "Redone"}: ${st.label}`);
+}
+const schUndoBtns = () => `<span class="row sg-undo"><button class="btn sm" data-a="sg-undo" ${SCH_HIST.undo.length ? `title="Undo: ${esc(SCH_HIST.undo[SCH_HIST.undo.length - 1].label)} (Ctrl+Z)"` : "disabled"}>↶ Undo</button><button class="btn sm" data-a="sg-redo" ${SCH_HIST.redo.length ? `title="Redo: ${esc(SCH_HIST.redo[SCH_HIST.redo.length - 1].label)} (Ctrl+Y)"` : "disabled"}>↷ Redo</button></span>`;
+document.addEventListener("keydown", e => {
+  if (!(e.ctrlKey || e.metaKey) || !SD || current() !== "schedule" || !schEditable(SD) || document.getElementById("overlay").classList.contains("on")) return;
+  const t = e.target; if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+  const k = e.key.toLowerCase();
+  if (k === "z" && !e.shiftKey) { e.preventDefault(); schStep("undo"); } else if (k === "y" || (k === "z" && e.shiftKey)) { e.preventDefault(); schStep("redo"); }
+});
 function schLineForm(l, si) {
   const s = SD, isNew = !l; l = l || { id: schUid(), ph: s.stages[si].ph, it: null, name: "", dur: 5, deps: [], pin: null, ms: false, edited: true, act: null };
   if (isNew) { const prev = s.lines.filter(x => x.ph === l.ph && !x.ms).pop() || s.lines.filter(x => !x.ms).pop(); if (prev) l.deps = [{ id: prev.id, t: "FS", lag: 0 }]; }
@@ -556,7 +576,7 @@ async function schSave(status, extra) {
   const body = { criteria: s.criteria, stages: s.stages, lines: s.lines, ...(status ? { status } : {}), ...(extra || {}) };
   const r = await sb.from("schedules").update(body).eq("id", s.id).select().single();
   if (r.error) throw r.error;
-  const i = S.schedules.findIndex(x => x.id === s.id); if (i >= 0) S.schedules[i] = r.data; SD = JSON.parse(JSON.stringify(r.data)); SD_DIRTY = false; return r.data;
+  const i = S.schedules.findIndex(x => x.id === s.id); if (i >= 0) S.schedules[i] = r.data; SD = JSON.parse(JSON.stringify(r.data)); SD_DIRTY = false; SCH_HIST.prev = schSnapOf(SD); return r.data;
 }
 // actual progress -> the project's phase progress (the item tied to the line; a phase without items from its lines)
 const schActOwn = l => { const a = l.act || {}; return a.f ? 100 : Math.max(0, Math.min(100, +a.pct || 0)); };
@@ -596,9 +616,10 @@ async function schOnProgress(pid, ph, itemId, val) {
 /* ---------- actions ---------- */
 document.addEventListener("click", async e => {
   const el = e.target.closest && e.target.closest("[data-a^=sg-]"); if (!el) return;
-  e.preventDefault(); const a = el.dataset.a, id = el.dataset.id;
+  e.preventDefault(); const a = el.dataset.a, id = el.dataset.id; SCH_HIST.label = SCH_LBL[a] || "";
   if (typeof PV !== "undefined" && PV && !["sg-open", "sg-back", "sg-mode", "sg-pdf", "sg-preview", "sg-prevoff"].includes(a)) { toast("This view is read only."); return; }
   try {
+    if (a === "sg-undo" || a === "sg-redo") { schReadCrit(); schStep(a === "sg-undo" ? "undo" : "redo"); return; }
     if (a === "sg-preview") { schReadCrit(); if (!(SD && SD.id === id ? SD : schOf(id)).lines.length) { toast("Generate the schedule first."); return; } S.schedPreview = id; render(); window.scrollTo(0, 0); return; }
     if (a === "sg-prevoff") { S.schedPreview = ""; render(); window.scrollTo(0, 0); return; }
     if (a === "sg-pdf") { schReadCrit(); const s = SD && SD.id === id ? SD : schOf(id); if (s) { el.disabled = true; await schPdf(s); el.disabled = false; } return; }
@@ -644,14 +665,14 @@ document.addEventListener("click", async e => {
     else if (a === "sg-up" || a === "sg-dn") { const i = SD.lines.findIndex(l => l.id === id), me = SD.lines[i];
       const same = SD.lines.map((l, k) => [l, k]).filter(([l]) => l.ph === me.ph && !l.ms).map(([, k]) => k), pos = same.indexOf(i), j = same[a === "sg-up" ? pos - 1 : pos + 1];
       if (j == null) return; [SD.lines[i], SD.lines[j]] = [SD.lines[j], SD.lines[i]]; schDirty(); render(); }
-    else if (a === "sg-del") { const l = SD.lines.find(x => x.id === id); if (!el.dataset.armed) { el.dataset.armed = 1; el.textContent = "?"; el.title = "Click again to remove"; return; }
+    else if (a === "sg-del") { const l = SD.lines.find(x => x.id === id); if (!el.dataset.armed) { el.dataset.armed = 1; el.textContent = "?"; el.title = "Click again to remove"; return; } SCH_HIST.label = "removed " + l.name;
       if (IS("owner") && schItem(schProj(SD.project_id), l) && confirm(`Also remove "${l.name}" from the project's checklist in Projects & Phases? Its progress will be removed too.\n\nOK = remove from both · Cancel = remove from the schedule only`)) (SD._rm = SD._rm || []).push(l.ph + "/" + l.it);
       SD.lines.forEach(x => { if (x.deps.some(d => d.id === id)) x.deps = x.deps.filter(d => d.id !== id).concat(x.deps.some(d => d.id !== id) ? [] : (l.deps || [])); });
       SD.lines = SD.lines.filter(x => x.id !== id); schDirty(); render(); }
     else if (a === "sg-sugadd" || a === "sg-sugadj") {
       const nm = (document.getElementById("sl-name").value || "").trim(); if (!nm) { toast("Type the name of the work first."); return; }
       const sug = schSuggest(SD, nm, S.sgEdit.si);
-      if (a === "sg-sugadd") { schInsertLine(sug.line, sug.before); closeModal(); S.sgEdit = null; schDirty(); render(); toast(`${nm} added: ${schFmt(sug.start)} to ${schFmt(sug.end)}`); return; }
+      if (a === "sg-sugadd") { SCH_HIST.label = "added " + nm; schInsertLine(sug.line, sug.before); closeModal(); S.sgEdit = null; schDirty(); render(); toast(`${nm} added: ${schFmt(sug.start)} to ${schFmt(sug.end)}`); return; }
       S.sgEdit.line = { ...sug.line }; S.sgEdit.before = sug.before;
       const g = id => document.getElementById(id); if (g("sl-stage")) g("sl-stage").value = sug.line.ph; if (g("sl-dur")) g("sl-dur").value = sug.line.dur;
       g("sl-deps").innerHTML = sug.line.deps.map(schLineForm.depRow).join("") || `<p class="small muted" style="margin:0">No links.</p>`;
@@ -666,7 +687,7 @@ document.addEventListener("click", async e => {
       const at = SD.lines.findIndex(x => x.id === l.id), above = (at > 0 ? SD.lines.slice(0, at) : SD.lines.filter(x => x.ph === l.ph)).filter(x => !x.ms && x.id !== l.id).pop() || others[0];
       l.deps.push({ id: above.id, t: "FS", lag: 0 }); box.innerHTML = l.deps.map(schLineForm.depRow).join(""); }
     else if (a === "sg-deprm") { const l = schReadLineForm(); l.deps.splice(+el.dataset.i, 1); document.getElementById("sl-deps").innerHTML = l.deps.map(schLineForm.depRow).join("") || `<p class="small muted" style="margin:0">No links.</p>`; }
-    else if (a === "sg-linesave") { const l = schReadLineForm(); l.edited = true; const i = SD.lines.findIndex(x => x.id === l.id);
+    else if (a === "sg-linesave") { const l = schReadLineForm(); l.edited = true; SCH_HIST.label = (SD.lines.some(x => x.id === l.id) ? "edited " : "added ") + l.name; const i = SD.lines.findIndex(x => x.id === l.id);
       if (i >= 0) SD.lines[i] = l; else schInsertLine(l, S.sgEdit.before);
       if (schCPM(SD).loops) toast("One of the links loops back to this line, so it is ignored. Check the links.");
       closeModal(); S.sgEdit = null; schDirty(); render(); }
@@ -699,7 +720,7 @@ document.addEventListener("change", e => {
   const t = e.target;
   if (t.dataset && t.dataset.cost) { render(); return; }
   if (t.id === "sl-pinmode") { const pin = document.getElementById("sl-pin"); if (pin) pin.hidden = t.value !== "pin"; return; }
-  if (SD && t.closest && t.closest(".sg-crit")) { schReadCrit(); schDirty(); if (t.id === "sg-area" || t.id === "sg-storeys") render(); return; }
+  if (SD && t.closest && t.closest(".sg-crit")) { schReadCrit(); schDirty("changed the criteria"); if (t.id === "sg-area" || t.id === "sg-storeys") render(); return; }
   if (t.dataset && t.dataset.act) { // actual started / finished / % done
     const s = schOf(S.schedId); if (!s) return; const l = s.lines.find(x => x.id === t.dataset.id); if (!l) return; const a = l.act = { ...(l.act || {}), on: true };
     if (t.dataset.act === "pct") { a.pct = Math.max(0, Math.min(100, Math.round(+t.value || 0))); if (a.pct >= 100 && !a.f) a.f = schIso(new Date()); if (a.pct < 100) a.f = ""; if (a.pct > 0 && !a.s) a.s = schIso(new Date()); }
@@ -725,7 +746,7 @@ document.addEventListener("pointerup", e => {
   if (d.resize) { const endIso = schIso(new Date(schD(n.end).getTime() + dd * 864e5)); l.dur = Math.max(1, schIdx(c.cal, endIso) - n.es + (c.cal[schIdx(c.cal, endIso)] === endIso ? 1 : 0)); }
   else { const want = schIso(new Date(schD(n.start).getTime() + dd * 864e5)); l.pin = c.cal[schIdx(c.cal, want)];
     const c2 = schCPM(SD); if (c2.n[l.id].start > l.pin) toast(`${l.name} can't start before the lines it is linked to. Click its name to change the links so works can overlap.`); }
-  l.edited = true; schDirty(); render();
+  l.edited = true; schDirty((d.resize ? "changed the work days of " : "moved ") + l.name); render();
 });
 
 /* ---------- wiring ---------- */

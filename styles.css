@@ -897,3 +897,4 @@ button.chip.on { background: #e6f7f6; border-color: var(--brand); color: var(--a
 .sg-prevbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; background: #111; color: #fff; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; font-size: 13.5px; }
 .sg-prevbar .btn { background: #fff; } .sg-prevbar .btn.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
 .sg-prevsig { height: 110px; } .sg-prevsig .sigpad-hint { bottom: 30px; }
+.sg-undo { gap: 6px; } .sg-undo .btn[disabled] { opacity: .45; cursor: default; }
