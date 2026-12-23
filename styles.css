@@ -976,3 +976,4 @@ button.chip.on { background: #e6f7f6; border-color: var(--brand); color: var(--a
   .two > .card.mfold-shut { padding-bottom: 14px; }
 }
 @media (max-width: 900px) { table.mcards td::before, table.mcards th::before { font-family: var(--body, inherit); letter-spacing: 0; text-transform: none; } }
+@media (max-width: 900px) { .toast { bottom: calc(86px + env(safe-area-inset-bottom)); z-index: 70; max-width: calc(100vw - 32px); width: max-content; text-align: center; line-height: 1.35; } }
