@@ -1,0 +1,506 @@
+/* ================================================================
+   Construction schedules: Gantt charts (update-026)
+   * The team (employees on the project, or the owner) generates a schedule from a few criteria. Tasks come from the
+     project's construction phases and their checklist items, linked by the critical path method (CPM): each line
+     starts after other lines finish or start, with a lag in work days. A negative lag (or "after it starts") lets works overlap.
+   * Flow: draft -> review (owner) -> client (client signs) -> approved. The owner can return it; the client can ask for changes.
+   * During construction the team turns on "Actual" per line (started, finished, % done). Line % feed the project's phase progress.
+   * Planned by today vs actual decides behind / on track / ahead (3 day tolerance) and the forecast turnover.
+   * Clients see the planned bars, the % done and the Today line only.
+   ================================================================ */
+Object.assign(S, { schedules: null, schedErr: "", schedLoading: false, schedId: "", schedMode: "week", schedNew: false });
+let SD = null;            // schedule being edited (a copy)
+let SD_DIRTY = false;
+const SCH_LATE = 3;       // days of tolerance before a project counts as behind / ahead
+const SCH_ACK = "I acknowledge that this is an ideal schedule and may be revised due to unforeseen conditions, including weather, permits, material availability, or changes I request.";
+const SCH_STAT = { draft: ["Draft", "draft"], review: ["Waiting for Engr. Lester's approval", "rev"], returned: ["Returned with notes", "rev"], client: ["Waiting for the client's approval", "client"], changes: ["Client asked for changes", "rev"], approved: ["Approved", "ok"], superseded: ["Replaced by a newer revision", "draft"] };
+const schUid = () => Math.random().toString(36).slice(2, 9);
+const schIso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const schD = s => new Date(s + "T00:00:00");
+const schFmt = (s, y) => s ? schD(s).toLocaleDateString("en-US", y ? { month: "short", day: "numeric", year: "numeric" } : { month: "short", day: "numeric" }) : "";
+const schCan = () => IS("owner") || IS("employee");
+
+/* ---------- work-day calendar: Mon to Sat (or Mon to Fri), Philippine holidays skipped ---------- */
+function schEaster(y) { const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451), mo = Math.floor((h + l - 7 * m + 114) / 31), da = ((h + l - 7 * m + 114) % 31) + 1; return new Date(y, mo - 1, da); }
+function schHolidays(y, mode) {
+  const out = new Set(); if (mode === "none") return out;
+  const add = (m, d) => out.add(`${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`);
+  const e = schEaster(y), off = n => { const x = new Date(e); x.setDate(x.getDate() + n); out.add(schIso(x)); };
+  add(1, 1); off(-3); off(-2); add(4, 9); add(5, 1); add(6, 12); add(11, 30); add(12, 25); add(12, 30);
+  const lm = new Date(y, 8, 0); while (lm.getDay() !== 1) lm.setDate(lm.getDate() - 1); out.add(schIso(lm)); // National Heroes Day, last Monday of August
+  if (mode === "all") { off(-1); add(8, 21); add(11, 1); add(11, 2); add(12, 8); add(12, 24); add(12, 31); }
+  return out;
+}
+function schCal(c) {
+  const key = [c.start, c.workdays, c.holidays].join("|"); if (schCal.k === key) return schCal.v;
+  const cal = [], hol = {}, d = schD(c.start || schIso(new Date()));
+  while (cal.length < 1600) { const y = d.getFullYear(); if (!hol[y]) hol[y] = schHolidays(y, c.holidays || "regular"); const dw = d.getDay(), iso = schIso(d);
+    if (dw !== 0 && !(dw === 6 && +c.workdays === 5) && !hol[y].has(iso)) cal.push(iso); d.setDate(d.getDate() + 1); }
+  schCal.k = key; schCal.v = cal; return cal;
+}
+const schIdx = (cal, iso) => { let lo = 0, hi = cal.length - 1; if (!iso || iso <= cal[0]) return 0; while (lo < hi) { const m = (lo + hi) >> 1; if (cal[m] < iso) lo = m + 1; else hi = m; } return lo; };
+
+/* ---------- standard sequence (base durations in work days for a 170 sqm two storey house) ---------- */
+const SCH_TPL = {
+  "Site clearing": [4, []], "Temporary facilities": [5, [["Site clearing", "SS", 2]]], "Layout and staking": [3, [["Site clearing", "FS", 0]]],
+  "Removal of existing works": [8, [["Temporary facilities", "FS", 0]]], "Hauling of debris": [4, [["Removal of existing works", "SS", 3]]],
+  "Excavation and footings": [15, [["Layout and staking", "FS", 0], ["Hauling of debris", "FS", 0]]],
+  "Columns": [20, [["Excavation and footings", "SS", 8]]], "Beams and slabs": [25, [["Columns", "SS", 6]]],
+  "Stairs": [8, [["Beams and slabs", "SS", 12]]], "Roof framing": [10, [["Beams and slabs", "FS", 0]]],
+  "Roofing installation": [12, [["Roof framing", "FS", 0]]], "CHB laying": [30, [["Columns", "SS", 12]]], "Plastering": [25, [["CHB laying", "SS", 8]]],
+  "Electrical roughing": [25, [["CHB laying", "SS", 5]]], "Plumbing and sanitary roughing": [30, [["Excavation and footings", "SS", 5]]],
+  "Mechanical and aircon roughing": [10, [["Plastering", "SS", 5]]],
+  "Ceiling works": [15, [["Roofing installation", "FS", 0], ["Electrical roughing", "FS", 0]]],
+  "Tile works": [20, [["Plastering", "FS", 0], ["Ceiling works", "SS", 5]]], "Painting": [20, [["Ceiling works", "SS", 8], ["Tile works", "SS", 5]]],
+  "Doors and windows": [12, [["Painting", "SS", 5]]], "Fixtures and accessories": [10, [["Painting", "SS", 10]]],
+  "Punchlist works": [8, [["Painting", "FS", 0], ["Doors and windows", "FS", 0], ["Fixtures and accessories", "FS", 0]]], "Final cleaning": [3, [["Punchlist works", "FS", 0]]],
+  "Documents submission": [5, [["Punchlist works", "SS", 0]]], "Inspection": [3, [["Documents submission", "FS", 0]]], "Permit release": [5, [["Inspection", "FS", 0]]],
+  "Turnover inspection": [2, [["Final cleaning", "FS", 0]]], "As built documents": [5, [["Punchlist works", "SS", 0]]], "Keys, manuals and warranties": [1, [["Turnover inspection", "FS", 0]]]
+};
+const SCH_STRUCT = new Set(["Columns", "Beams and slabs", "Stairs", "Excavation and footings"]);
+const schConsPhases = p => planOf(p).filter(s => s.name === "Construction Phase" || s.name === "Project Close Out").flatMap(s => s.ids);
+function schSuggestMonths(area, storeys) { return Math.max(3, Math.min(24, Math.round(2.5 + (+area || 0) / 45 + Math.max(0, (+storeys || 1) - 1) * 0.5))); }
+function schDefaultCrit(p) {
+  const ap = new Set(applicable(p)); const scope = schConsPhases(p).filter(ph => ap.has(ph) && ph !== "Occupancy Permit");
+  return { start: p.mobilizationDate || p.startDate || schIso(new Date()), area: 150, storeys: 2, months: 0, workdays: 6, holidays: "regular", scope };
+}
+
+/* Build the lines from the project's phases and items, link them, then scale every duration so the critical path fits the target. */
+function schGenerate(p, crit, old) {
+  const keep = {}; (old && old.lines || []).forEach(l => { if (l.edited && l.it) keep[l.ph + "/" + l.it] = l; });
+  const stages = crit.scope.map(ph => ({ ph, name: phaseName(p, ph) })), lines = [], byName = {};
+  stages.forEach(st => {
+    const its = itemsOf(p, st.ph).length ? itemsOf(p, st.ph) : standardItems(st.ph);
+    (its.length ? its : [{ id: "", name: st.name }]).forEach(it => {
+      const k = keep[st.ph + "/" + it.id];
+      const t = SCH_TPL[it.name] || [8, null];
+      let u = t[0]; if (SCH_STRUCT.has(it.name)) u *= 1 + 0.35 * (Math.max(1, +crit.storeys || 1) - 1);
+      const l = k ? { ...k, deps: [] } : { id: schUid(), ph: st.ph, it: it.id || null, name: it.name, dur: u, deps: [], pin: null, ms: false, edited: false, act: null };
+      l._tpl = t[1]; l._keep = !!k; lines.push(l); byName[it.name] = l;
+    });
+  });
+  // links: from the standard sequence; anything unknown follows the line before it
+  lines.forEach((l, i) => {
+    const want = (l._tpl || []).map(([n, t, lag]) => byName[n] && byName[n] !== l ? { id: byName[n].id, t, lag } : null).filter(Boolean);
+    l.deps = want.length ? want : (i > 0 ? [{ id: lines[i - 1].id, t: "FS", lag: 0 }] : []);
+  });
+  const succ = new Set(lines.flatMap(l => l.deps.map(d => d.id)));
+  const ends = lines.filter(l => !succ.has(l.id));
+  const ms = { id: schUid(), ph: stages.length ? stages[stages.length - 1].ph : "", it: null, name: "Turnover", dur: 0, deps: ends.map(l => ({ id: l.id, t: "FS", lag: 0 })), pin: null, ms: true, edited: false, act: null };
+  lines.push(ms);
+  // scale to the target duration
+  const months = +crit.months || schSuggestMonths(crit.area, crit.storeys), target = Math.round(months * (+crit.workdays === 5 ? 22 : 26));
+  const len = schCPM({ criteria: crit, lines }).finish || 1, k = target / len;
+  lines.forEach(l => { if (!l._keep && !l.ms) l.dur = Math.max(1, Math.round(l.dur * k)); l.deps.forEach(d => { d.lag = Math.round(d.lag * k); }); delete l._tpl; delete l._keep; });
+  return { stages, lines };
+}
+
+/* ---------- critical path method ---------- */
+function schCPM(s) {
+  const lines = s.lines || [], cal = schCal(s.criteria || {}), byId = {}, n = {};
+  lines.forEach(l => { byId[l.id] = l; n[l.id] = { es: 0, ef: 0, ls: 0, lf: 0, tf: 0, crit: false }; });
+  // order lines so every line comes after the lines it depends on (links that would loop are ignored)
+  const order = [], state = {}, bad = new Set();
+  const visit = (l, path) => { if (state[l.id] === 2) return; if (state[l.id] === 1) return; state[l.id] = 1;
+    (l.deps || []).forEach(d => { const p = byId[d.id]; if (!p) return; if (state[p.id] === 1) { bad.add(l.id + ">" + p.id); return; } visit(p); });
+    state[l.id] = 2; order.push(l); };
+  lines.forEach(l => visit(l));
+  const ok = (l, d) => byId[d.id] && !bad.has(l.id + ">" + d.id);
+  order.forEach(l => { let es = l.pin ? schIdx(cal, l.pin) : 0;
+    (l.deps || []).forEach(d => { if (!ok(l, d)) return; const p = n[d.id]; es = Math.max(es, (d.t === "SS" ? p.es : p.ef) + (+d.lag || 0)); });
+    n[l.id].es = Math.max(0, es); n[l.id].ef = n[l.id].es + Math.max(0, +l.dur || 0); });
+  const workEnd = Math.max(0, ...lines.filter(l => !l.ms).map(l => n[l.id].ef));
+  lines.filter(l => l.ms && l.auto !== false).forEach(l => { n[l.id].es = n[l.id].ef = Math.max(n[l.id].es, workEnd); }); // turnover sits at the end of the last work
+  const finish = Math.max(0, ...lines.map(l => n[l.id].ef));
+  lines.forEach(l => { n[l.id].lf = finish; });
+  order.slice().reverse().forEach(l => { const me = n[l.id]; me.ls = me.lf - Math.max(0, +l.dur || 0);
+    (l.deps || []).forEach(d => { if (!ok(l, d)) return; const p = n[d.id], pl = byId[d.id];
+      const lim = d.t === "SS" ? me.ls - (+d.lag || 0) + Math.max(0, +pl.dur || 0) : me.ls - (+d.lag || 0); if (lim < p.lf) p.lf = lim; }); });
+  lines.forEach(l => { const x = n[l.id]; x.ls = x.lf - Math.max(0, +l.dur || 0); x.tf = x.ls - x.es; x.crit = x.tf <= 0;
+    x.start = l.ms ? cal[Math.max(0, x.es - 1)] : cal[x.es]; x.end = l.ms ? x.start : cal[Math.max(x.es, x.ef - 1)]; });
+  return { n, finish, cal, start: cal[0], end: cal[Math.max(0, finish - 1)], loops: bad.size };
+}
+
+/* ---------- progress: planned by today vs actual ---------- */
+const schWork = s => (s.lines || []).filter(l => !l.ms && +l.dur > 0);
+function schActPct(l) { const a = l.act || {}; return a.f ? 100 : Math.max(0, Math.min(100, +a.pct || 0)); }
+function schPlannedAt(s, c, idx) { const L = schWork(s), tot = L.reduce((a, l) => a + +l.dur, 0); if (!tot) return 0;
+  return L.reduce((a, l) => { const x = c.n[l.id]; return a + Math.max(0, Math.min(+l.dur, idx - x.es)); }, 0) / tot * 100; }
+function schStatus(s) {
+  const c = schCPM(s), L = schWork(s), tot = L.reduce((a, l) => a + +l.dur, 0) || 1, today = schIso(new Date());
+  const ti = schIdx(c.cal, today) + (c.cal[schIdx(c.cal, today)] === today ? 1 : 0); // count today as worked once it is a work day
+  const actual = L.reduce((a, l) => a + +l.dur * schActPct(l), 0) / tot, planned = schPlannedAt(s, c, ti);
+  const started = today >= c.start;
+  // the work day on which the plan reaches today's actual: behind (positive) or ahead (negative) by that many work days
+  let at = 0; if (actual >= 99.999) at = c.finish; else { let lo = 0, hi = c.finish; while (lo < hi) { const m = (lo + hi) >> 1; if (schPlannedAt(s, c, m) < actual) lo = m + 1; else hi = m; } at = lo; }
+  let wd = started ? ti - at : 0; if (actual >= 99.999 && wd < 0) wd = Math.min(0, wd);
+  const forecast = c.cal[Math.max(0, Math.min(c.cal.length - 1, c.finish - 1 + wd))];
+  const days = Math.round((schD(c.end) - schD(forecast)) / -864e5); // calendar days later (+) or earlier (-)
+  const st = !started ? "notyet" : actual >= 99.999 ? "done" : days > SCH_LATE ? "behind" : days < -SCH_LATE ? "ahead" : "ontrack";
+  const late = L.filter(l => { const x = c.n[l.id]; return schActPct(l) < 100 && (ti >= x.ef || (ti > x.es && schActPct(l) + 0.001 < (ti - x.es) / +l.dur * 100 - 10)); });
+  return { c, actual, planned, days, forecast, st, late, started, inprog: L.filter(l => schActPct(l) > 0 && schActPct(l) < 100) };
+}
+const SCH_ST = { behind: ["Behind", "bad"], ontrack: ["On track", "ok"], ahead: ["Ahead", "ahead"], done: ["Completed", "ok"], notyet: ["Not started", "draft"] };
+
+/* ---------- data ---------- */
+async function schLoad() {
+  if (S.schedLoading || !sb) return; S.schedLoading = true;
+  const r = await sb.from("schedules").select("*").order("created_at", { ascending: false });
+  S.schedLoading = false;
+  if (r.error) { S.schedules = []; S.schedErr = /schedules|relation|schema cache|does not exist/i.test(r.error.message || "") ? "missing" : friendly(r.error); }
+  else { S.schedules = r.data || []; S.schedErr = ""; }
+  render();
+}
+const schOf = id => (S.schedules || []).find(x => x.id === id);
+const schProj = pid => S.projects.find(p => p.id === pid) || { id: pid, name: projName(pid) };
+const schApproved = pid => (S.schedules || []).find(x => x.project_id === pid && x.status === "approved");
+const schOpenFor = pid => (S.schedules || []).filter(x => x.project_id === pid && !["approved", "superseded"].includes(x.status));
+function schEditable(s) { if (!s || !schCan()) return false; return ["draft", "returned", "changes"].includes(s.status) || (IS("owner") && s.status === "review"); }
+
+/* ---------- the chart ---------- */
+function schChart(s, o) {
+  o = o || {}; const c = schCPM(s), mode = o.mode || S.schedMode, edit = !!o.edit, client = !!o.client, showAct = !!o.actual && !client, canAct = !!o.canActual;
+  const today = schIso(new Date()), showPct = !edit && (s.status === "approved" || o.showPct);
+  let start = schD(c.start || today), end = schD(c.end || today); end.setDate(end.getDate() + 7);
+  if (mode === "week") { while (start.getDay() !== 1) start.setDate(start.getDate() - 1); }
+  else { start = new Date(start.getFullYear(), start.getMonth(), 1); end = new Date(end.getFullYear(), end.getMonth() + 1, 1); }
+  const days = Math.max(7, Math.round((end - start) / 864e5)), labW = edit ? 380 : client ? 290 : 340;
+  const avail = Math.max(520, ((document.getElementById("view") || {}).clientWidth || 1000) - labW - (o.side ? 400 : 40));
+  const ppd = mode === "week" ? 12 : Math.max(2.2, Math.min(9, avail / days)), W = Math.round(days * ppd);
+  const x = iso => Math.round((schD(iso) - start) / 864e5 * ppd);
+  const cols = [];
+  if (mode === "week") { const d = new Date(start); let k = 1; while (d < end) { cols.push({ l: x(schIso(d)), w: 7 * ppd, t: `W${k}`, b: schFmt(schIso(d)) }); d.setDate(d.getDate() + 7); k++; } }
+  else { const d = new Date(start); while (d < end) { const nx = new Date(d.getFullYear(), d.getMonth() + 1, 1); cols.push({ l: x(schIso(d)), w: (nx - d) / 864e5 * ppd, t: d.toLocaleDateString("en-US", { month: "short", year: "numeric" }), b: "" }); d.setTime(nx); } }
+  const grid = `background-image:${cols.map(cc => `linear-gradient(#eef1f1,#eef1f1)`).join(",")};background-size:${cols.map(() => "1px 100%").join(",")};background-position:${cols.map(cc => cc.l + "px 0").join(",")};background-repeat:no-repeat`;
+  const tdX = today >= schIso(start) && today < schIso(end) ? x(today) + ppd / 2 : null;
+  const tline = tdX != null && !edit ? `<span class="sg-today" style="left:${tdX}px"></span>` : "";
+  const pc = (v, late) => `<span class="sg-pc ${late ? "late" : ""}">${Math.round(v)}%</span>`;
+  const st = s.status === "approved" ? schStatus(s) : null, ti = st ? schIdx(c.cal, today) : 0;
+  const lateOf = l => st && schActPct(l) < 100 && ti > c.n[l.id].es && schActPct(l) + 0.001 < Math.min(100, (ti - c.n[l.id].es) / Math.max(1, +l.dur) * 100) - 10;
+  let h = `<div class="sg" style="--lw:${labW}px;--tw:${W}px"><div class="sg-scroll"><div class="sg-in">
+    <div class="sg-row sg-head"><div class="sg-lab"><span>${client ? "Work" : "Line"}</span>${showPct ? "<span>Done</span>" : edit ? "<span>Work days</span>" : ""}</div><div class="sg-track">${cols.map(cc => `<span class="sg-col" style="left:${cc.l}px;width:${cc.w}px">${cc.t}${cc.b ? `<b>${cc.b}</b>` : ""}</span>`).join("")}${tdX != null && !edit ? `<span class="sg-ttag" style="left:${tdX}px">Today</span>` : ""}</div></div>`;
+  const stages = s.stages || [];
+  stages.forEach((sg, si) => {
+    const L = s.lines.filter(l => l.ph === sg.ph && !l.ms), Lw = L.filter(l => +l.dur > 0);
+    const a = L.length ? L.map(l => c.n[l.id].start).sort()[0] : null, b = L.length ? L.map(l => c.n[l.id].end).sort().pop() : null;
+    const tot = Lw.reduce((q, l) => q + +l.dur, 0) || 1, ap = Lw.reduce((q, l) => q + +l.dur * schActPct(l), 0) / tot;
+    const pp = st ? Lw.reduce((q, l) => q + Math.max(0, Math.min(+l.dur, ti - c.n[l.id].es)), 0) / tot * 100 : 0;
+    h += `<div class="sg-row sg-stage"><div class="sg-lab"><span class="sg-nm" ${edit ? `data-a="sg-rename" data-i="${si}" title="Rename"` : ""}>${esc(sg.name)}</span>${showPct ? pc(ap, st && ap < pp - 3) : ""}${edit ? `<span class="sg-ctl"><button data-a="sg-stup" data-i="${si}" aria-label="Move stage up">↑</button><button data-a="sg-stdn" data-i="${si}" aria-label="Move stage down">↓</button><button data-a="sg-stdel" data-i="${si}" aria-label="Remove stage">✕</button></span>` : ""}</div>
+      <div class="sg-track" style="${grid}">${a ? `<span class="sg-sbar" style="left:${x(a)}px;width:${Math.max(4, x(b) - x(a) + ppd)}px"></span>` : ""}${tline}</div></div>`;
+    L.forEach(l => {
+      const n = c.n[l.id], act = l.act || {}, late = lateOf(l), on = !!act.on;
+      const bar = `<span class="sg-bar ${n.crit && !client ? "crit" : ""} ${edit && l.edited ? "edited" : ""}" ${edit ? `data-bar="${l.id}"` : ""} style="left:${x(n.start)}px;width:${Math.max(ppd, x(n.end) - x(n.start) + ppd)}px" title="${esc(l.name)}: ${schFmt(n.start)} to ${schFmt(n.end)} · ${l.dur} work days${n.crit ? " · critical" : ""}">${edit ? '<i class="sg-grab"></i>' : ""}</span>`;
+      const abar = showAct && act.s ? `<span class="sg-abar ${act.f ? "" : "open"}" style="left:${x(act.s)}px;width:${Math.max(ppd, x(act.f || today) - x(act.s) + ppd)}px"></span>` : "";
+      h += `<div class="sg-row ${showAct ? "tall" : ""}"><div class="sg-lab sub"><span class="sg-nm" ${edit ? `data-a="sg-line" data-id="${l.id}" title="Edit this line"` : ""}>${esc(l.name)}</span>${edit ? `<span class="small muted">${l.dur} d</span>` : ""}${showPct ? pc(schActPct(l), late) : ""}${canAct ? `<button class="sg-tog ${on ? "on" : ""}" data-a="sg-acttog" data-id="${l.id}" aria-pressed="${on}"><s></s>Actual</button>` : ""}${edit ? `<span class="sg-ctl"><button data-a="sg-up" data-id="${l.id}" aria-label="Move up">↑</button><button data-a="sg-dn" data-id="${l.id}" aria-label="Move down">↓</button><button data-a="sg-del" data-id="${l.id}" aria-label="Remove">✕</button></span>` : ""}</div>
+        <div class="sg-track" style="${grid}">${bar}${abar}${tline}</div></div>`;
+      if (canAct && on) h += `<div class="sg-row sg-actrow"><div class="sg-lab sub"><label>Started <input type="date" data-act="s" data-id="${l.id}" value="${esc(act.s || "")}"></label><label>Finished <input type="date" data-act="f" data-id="${l.id}" value="${esc(act.f || "")}"></label><label>Done <input type="number" min="0" max="100" step="5" data-act="pct" data-id="${l.id}" value="${act.f ? 100 : +act.pct || 0}" style="width:58px"> %</label></div><div class="sg-track" style="${grid}">${tline}</div></div>`;
+    });
+    if (edit) h += `<div class="sg-row sg-add"><div class="sg-lab sub"><a href="#" data-a="sg-addline" data-i="${si}">+ Add line</a></div><div class="sg-track" style="${grid}"></div></div>`;
+  });
+  s.lines.filter(l => l.ms).forEach(l => { const n = c.n[l.id];
+    h += `<div class="sg-row sg-ms"><div class="sg-lab"><span class="sg-nm" ${edit ? `data-a="sg-line" data-id="${l.id}"` : ""}>◆ ${esc(l.name)}</span><span class="small muted">${schFmt(n.start, true)}</span></div><div class="sg-track" style="${grid}"><span class="sg-dia" style="left:${x(n.start) + ppd / 2}px"></span><span class="sg-dl" style="left:${x(n.start)}px">${esc(l.name)} · ${schFmt(n.start)}</span>${tline}</div></div>`; });
+  if (edit) h += `<div class="sg-row sg-add"><div class="sg-lab"><a href="#" data-a="sg-addstage">+ Add stage</a></div><div class="sg-track" style="${grid}"></div></div>`;
+  h += `</div></div></div>`;
+  h += `<div class="legend sg-legend"><span><i style="background:var(--brand)"></i>Planned</span>${client ? "" : `<span><i style="background:#0b6f6a"></i>Critical path</span>`}${showAct ? `<span><i style="background:#2b3a3a"></i>Actual, finished</span><span><i class="sg-open-i"></i>Actual, ongoing</span>` : ""}${edit ? `<span><i style="background:#fff;outline:2px dashed #111"></i>Moved by hand</span>` : `<span><i style="background:var(--red,#e0464d);width:2px"></i>Today</span>`}${showPct ? `<span><b style="color:var(--accent)">%</b> done${client ? "" : ` · <b style="color:#c0353b">%</b> behind plan`}</span>` : ""}</div>`;
+  schChart.ppd = ppd; schChart.start = schIso(start);
+  return h;
+}
+
+/* ---------- pages ---------- */
+function vSchedules() {
+  if (S.schedules === null) { schLoad(); return `<div class="empty">Loading…</div>`; }
+  if (S.schedErr === "missing") return `<div class="head"><div><h1>Schedules</h1></div></div><div class="card"><p style="margin:0">${IS("owner") ? "Run <b>update-026.sql</b> in Supabase to switch on construction schedules." : "Schedules aren't switched on yet."}</p></div>`;
+  const projs = S.projects.filter(p => ACTIVE.has(p.status) || p.status === "Ongoing" || schApproved(p.id));
+  const rows = projs.map(p => ({ p, s: schApproved(p.id), open: schOpenFor(p.id) })).filter(r => r.s || r.open.length);
+  const withSt = rows.filter(r => r.s).map(r => ({ ...r, st: schStatus(r.s) }));
+  const cnt = k => withSt.filter(r => r.st.st === k);
+  const waiting = (S.schedules || []).filter(x => x.status === (IS("owner") ? "review" : "returned"));
+  const noSched = projs.filter(p => !schApproved(p.id) && !schOpenFor(p.id).length);
+  const order = { behind: 0, ontrack: 1, notyet: 2, ahead: 3, done: 4 };
+  return `<div class="head"><div><h1>Schedules</h1><p class="sub">Construction schedules (Gantt charts), planned against actual as of today. Behind means more than ${SCH_LATE} days late.</p></div>
+    <div class="row"><button class="btn primary" data-a="sg-new">New schedule</button></div></div>
+  <div class="grid-tiles">
+    <div class="tile ${cnt("behind").length ? "hot" : ""}"><span class="k">Behind schedule</span><span class="v">${cnt("behind").length}</span><span class="h">${cnt("behind").map(r => esc(r.p.name)).join(", ") || "none"}</span></div>
+    <div class="tile"><span class="k">On track</span><span class="v">${cnt("ontrack").length}</span><span class="h">within ${SCH_LATE} days of plan</span></div>
+    <div class="tile"><span class="k">Ahead</span><span class="v">${cnt("ahead").length}</span><span class="h">${cnt("ahead").map(r => esc(r.p.name)).join(", ") || "none"}</span></div>
+    <div class="tile"><span class="k">${IS("owner") ? "Waiting for your approval" : "Returned to the team"}</span><span class="v">${waiting.length}</span><span class="h">${waiting.map(w => esc(schProj(w.project_id).name)).join(", ") || "none"}</span></div>
+  </div>
+  <div class="card scroll"><h2>Approved schedules</h2>${withSt.length ? `<table><thead><tr><th>Project</th><th>Status</th><th class="num">Planned by today</th><th class="num">Actual</th><th>Progress vs plan</th><th class="num">Behind / ahead</th><th>Late lines</th><th>Turnover</th></tr></thead><tbody>
+    ${withSt.sort((a, b) => order[a.st.st] - order[b.st.st] || b.st.days - a.st.days).map(({ p, s, st }) => `<tr class="click" data-a="sg-open" data-id="${s.id}"><td><b>${esc(p.name)}</b><div class="small muted">Rev ${s.rev} · updated ${fmtD((s.updated_at || s.created_at || "").slice(0, 10))}</div></td><td><span class="st ${SCH_ST[st.st][1]}">${SCH_ST[st.st][0]}</span></td>
+      <td class="num">${Math.round(st.planned)}%</td><td class="num">${Math.round(st.actual)}%</td><td><div class="sg-mini"><i style="width:${Math.min(100, st.actual)}%"></i><b style="left:${Math.min(100, st.planned)}%"></b></div></td>
+      <td class="num ${st.st === "behind" ? "neg" : st.st === "ahead" ? "blue" : ""}">${!st.started ? "–" : st.days > 0 ? `${st.days} day${st.days > 1 ? "s" : ""} behind` : st.days < 0 ? `${-st.days} day${st.days < -1 ? "s" : ""} ahead` : "on plan"}</td>
+      <td class="small">${st.late.map(l => esc(l.name)).slice(0, 3).join(", ") || `<span class="muted">none</span>`}</td><td class="small">${schFmt(st.c.end, true)}${st.forecast !== st.c.end && st.started ? ` → <b class="${st.days > 0 ? "neg" : "blue"}">${schFmt(st.forecast)}</b>` : ""}</td></tr>`).join("")}
+  </tbody></table><p class="small muted" style="margin:8px 0 0">The black tick is where the project should be today; the teal bar is where it is. The forecast turnover moves with the actual progress your team logs.</p>` : `<div class="empty">No approved schedules yet.</div>`}</div>
+  <div class="card scroll"><h2>In preparation</h2>${(S.schedules || []).filter(x => !["approved", "superseded"].includes(x.status)).length ? `<table><thead><tr><th>Project</th><th>Revision</th><th>Status</th><th>Prepared by</th><th>Updated</th></tr></thead><tbody>
+    ${(S.schedules || []).filter(x => !["approved", "superseded"].includes(x.status)).map(x => `<tr class="click" data-a="sg-open" data-id="${x.id}"><td><b>${esc(schProj(x.project_id).name)}</b></td><td>Rev ${x.rev}</td><td><span class="st ${SCH_STAT[x.status][1]}">${SCH_STAT[x.status][0]}</span></td><td class="small">${esc(nameOf(x.prepared_by))}</td><td class="small">${fmtD((x.updated_at || x.created_at || "").slice(0, 10))}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">Nothing in preparation.${noSched.length ? ` ${noSched.length} active project${noSched.length > 1 ? "s have" : " has"} no schedule yet.` : ""}</div>`}</div>`;
+}
+
+function vSchedule() {
+  if (S.schedules === null) { schLoad(); return `<div class="empty">Loading…</div>`; }
+  if (IS("client")) return vClientSchedule();
+  if (S.schedNew) return schNewPage();
+  const s0 = schOf(S.schedId); if (!s0) return `<div class="empty">Schedule not found. <a href="#schedules">Back to schedules</a></div>`;
+  const p = schProj(s0.project_id), editable = schEditable(s0);
+  if (editable && (!SD || SD.id !== s0.id)) { SD = JSON.parse(JSON.stringify(s0)); SD_DIRTY = false; }
+  const s = editable ? SD : s0, stt = SCH_STAT[s.status] || ["", "draft"];
+  const c = schCPM(s), crit = s.criteria || {};
+  const back = `<a href="#schedules" class="small" data-a="sg-back">← Schedules</a>`;
+  const modeSeg = `<div class="seg"><button class="${S.schedMode === "week" ? "on" : ""}" data-a="sg-mode" data-m="week">Weekly</button><button class="${S.schedMode === "month" ? "on" : ""}" data-a="sg-mode" data-m="month">Monthly</button></div>`;
+  const others = (S.schedules || []).filter(x => x.project_id === s.project_id && x.id !== s.id);
+  const history = others.length ? `<div class="card"><h2>Other revisions</h2>${others.map(x => `<div class="row" style="justify-content:space-between;border-bottom:1px solid #f0f2f2;padding:6px 0"><a href="#" data-a="sg-open" data-id="${x.id}">Rev ${x.rev}</a><span class="st ${SCH_STAT[x.status][1]}">${SCH_STAT[x.status][0]}</span></div>`).join("")}</div>` : "";
+  const notes = `${s.owner_note && ["returned", "review", "draft"].includes(s.status) ? `<div class="card sg-note"><b>Notes from Engr. Lester:</b> ${esc(s.owner_note)}</div>` : ""}${s.client_note && s.status === "changes" ? `<div class="card sg-note"><b>The client asked for changes:</b> ${esc(s.client_note)}</div>` : ""}`;
+  if (editable) {
+    const ap = new Set(applicable(p)), phs = schConsPhases(p);
+    const inp = (id, label, v, extra) => `<label class="f" for="${id}">${label}<input id="${id}" ${extra || ""} value="${esc(v ?? "")}"></label>`;
+    return `<div class="head"><div>${back}<h1>Construction Schedule · ${esc(p.name)}</h1><p class="sub">Rev ${s.rev} · <span class="st ${stt[1]}">${stt[0]}</span>${c.loops ? ` · <span class="neg">${c.loops} link${c.loops > 1 ? "s" : ""} loop back and ${c.loops > 1 ? "are" : "is"} ignored</span>` : ""}</p></div>
+      <div class="row"><button class="btn" data-a="sg-save">Save draft</button>${IS("owner") ? `<button class="btn primary" data-a="sg-approve">Approve and send to client</button>` : `<button class="btn primary" data-a="sg-send">Send to Engr. Lester for approval</button>`}${s.status !== "review" ? `<button class="btn danger" data-a="sg-delete">Delete draft</button>` : `<button class="btn" data-a="sg-return">Return with notes</button>`}</div></div>
+    ${notes}
+    <div class="card"><h2>Criteria · the portal builds the schedule from these</h2>
+      <div class="fg sg-crit">${inp("sg-start", "Construction start", crit.start, 'type="date"')}${inp("sg-area", "Floor area (sqm)", crit.area, 'type="number" min="10" step="1"')}
+        <label class="f" for="sg-storeys">Storeys<select id="sg-storeys">${[1, 2, 3, 4, 5].map(n => `<option ${+crit.storeys === n ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+        <label class="f" for="sg-months">Target duration<select id="sg-months"><option value="0">Suggested: ${schSuggestMonths(crit.area, crit.storeys)} months</option>${Array.from({ length: 22 }, (_, i) => i + 3).map(n => `<option value="${n}" ${+crit.months === n ? "selected" : ""}>${n} months</option>`).join("")}</select></label>
+        <label class="f" for="sg-wd">Work days<select id="sg-wd"><option value="6" ${+crit.workdays !== 5 ? "selected" : ""}>Mon to Sat</option><option value="5" ${+crit.workdays === 5 ? "selected" : ""}>Mon to Fri</option></select></label>
+        <label class="f" for="sg-hol">Holidays<select id="sg-hol"><option value="regular" ${crit.holidays === "regular" ? "selected" : ""}>Skip PH regular holidays</option><option value="all" ${crit.holidays === "all" ? "selected" : ""}>Skip regular and special holidays</option><option value="none" ${crit.holidays === "none" ? "selected" : ""}>Work through holidays</option></select></label></div>
+      <div class="f" style="margin-top:10px">Scope (the project's construction phases)<div class="chips">${phs.filter(ph => ap.has(ph)).map(ph => `<button type="button" class="chip ${(crit.scope || []).includes(ph) ? "on" : ""}" data-a="sg-scope" data-ph="${esc(ph)}">${esc(phaseName(p, ph))}</button>`).join("")}</div></div>
+      <div class="row" style="margin-top:12px"><button class="btn teal" data-a="sg-gen">${s.lines.length ? "Generate again" : "Generate schedule"}</button><span class="small muted">${s.lines.length ? "Lines you moved or changed by hand are kept. " : ""}Tasks are linked by the critical path method; works overlap where they can.</span></div></div>
+    ${s.lines.length ? `<div class="sg-tool">${modeSeg}<span class="small muted">Drag a bar to move it, drag its right end to change the work days, or click a line's name to edit its dates and links. ↑ ↓ move · ✕ remove.</span></div>
+    ${schSummary(s, c)}${schChart(s, { edit: true })}` : `<div class="card"><div class="empty">Set the criteria, then click Generate schedule.</div></div>`}${history}`;
+  }
+  // read-only for the team: waiting for the client, approved (with actual progress), or an old revision
+  const isApp = s.status === "approved", st = isApp ? schStatus(s) : null;
+  return `<div class="head"><div>${back}<h1>Construction Schedule · ${esc(p.name)}</h1><p class="sub">Rev ${s.rev} · <span class="st ${stt[1]}">${stt[0]}</span>${s.client_sig_at ? ` · signed by ${esc(s.client_name || "the client")}, ${fmtDT(s.client_sig_at)}` : ""}</p></div>
+    <div class="row">${isApp ? `<span class="st ${SCH_ST[st.st][1]}">${SCH_ST[st.st][0]}${st.started && st.days ? ` · ${Math.abs(st.days)} day${Math.abs(st.days) > 1 ? "s" : ""}` : ""}</span><button class="btn" data-a="sg-revise">Revise schedule (Rev ${s.rev + 1})</button>` : ""}${IS("owner") && s.status === "client" ? `<button class="btn" data-a="sg-unsend">Take back from client</button>` : ""}</div></div>
+  ${notes}
+  ${isApp ? `<div class="grid-tiles"><div class="tile"><span class="k">Planned by today</span><span class="v">${Math.round(st.planned)}%</span><span class="h">of the whole schedule</span></div>
+    <div class="tile ${st.st === "behind" ? "hot" : ""}"><span class="k">Actual accomplishment</span><span class="v">${Math.round(st.actual)}%</span><span class="h">${st.started ? (st.actual >= st.planned ? `${Math.round(st.actual - st.planned)} points ahead` : `${Math.round(st.planned - st.actual)} points behind`) : "construction hasn't started"}</span></div>
+    <div class="tile"><span class="k">Lines in progress</span><span class="v">${st.inprog.length}</span><span class="h">${st.inprog.map(l => esc(l.name)).slice(0, 2).join(", ") || "none"}</span></div>
+    <div class="tile"><span class="k">Turnover</span><span class="v" style="font-size:20px">${schFmt(c.end, true)}</span><span class="h">${st.started && st.forecast !== c.end ? `forecast <b class="${st.days > 0 ? "neg" : "blue"}">${schFmt(st.forecast, true)}</b> at this pace` : "as approved"}</span></div></div>` : schSummary(s, c)}
+  <div class="sg-tool">${modeSeg}${isApp ? `<span class="small muted">Turn on <b>Actual</b> on a line to enter when the work started and finished, and how much is done. It updates the project's phase progress too.</span>` : ""}</div>
+  ${schChart(s, { actual: isApp, canActual: isApp, showPct: isApp })}${history}`;
+}
+function schSummary(s, c) {
+  const L = schWork(s), cr = L.filter(l => c.n[l.id].crit);
+  return `<div class="sg-sum"><span>Construction <b>${schFmt(c.start, true)}</b> to <b>${schFmt(c.end, true)}</b></span><span><b>${c.finish}</b> work days · about <b>${Math.max(1, Math.round((schD(c.end) - schD(c.start)) / 864e5 / 30.4))}</b> months</span><span><b>${L.length}</b> lines · <b>${cr.length}</b> on the critical path</span></div>`;
+}
+function schNewPage() {
+  const projs = S.projects.filter(p => !["Proposal", "Completed", "Terminated"].includes(p.status));
+  return `<div class="head"><div><a href="#schedules" class="small" data-a="sg-back">← Schedules</a><h1>New construction schedule</h1><p class="sub">Choose the project. The schedule starts at construction start, from its construction phases.</p></div></div>
+  <div class="card"><label class="f" for="sg-proj" style="max-width:420px">Project<select id="sg-proj">${projs.map(p => `<option value="${p.id}">${esc(p.name)}${schApproved(p.id) ? " (has an approved schedule)" : ""}</option>`).join("")}</select></label>
+  <div class="row" style="margin-top:12px"><button class="btn primary" data-a="sg-create">Create schedule</button><button class="btn" data-a="sg-back">Cancel</button></div>
+  ${IS("employee") ? `<p class="small muted" style="margin:10px 0 0">You can make schedules for the projects you are assigned to.</p>` : ""}</div>`;
+}
+
+/* ---------- client ---------- */
+function vClientSchedule() {
+  const mine = (S.schedules || []).filter(x => ["client", "approved"].includes(x.status));
+  if (!mine.length) return `<div class="head"><div><h1>Construction Schedule</h1></div></div><div class="card"><div class="empty">Your construction schedule will appear here once construction is about to start.</div></div>`;
+  const s = (S.schedId && mine.find(x => x.id === S.schedId)) || mine.find(x => x.status === "client") || mine[0];
+  const p = schProj(s.project_id), c = schCPM(s), pending = s.status === "client", mode = S.schedModeC || "month";
+  const modeSeg = `<div class="seg"><button class="${mode === "week" ? "on" : ""}" data-a="sg-mode" data-m="week">Weekly</button><button class="${mode === "month" ? "on" : ""}" data-a="sg-mode" data-m="month">Monthly</button></div>`;
+  return `<div class="head"><div><h1>Your Construction Schedule</h1><p class="sub">${esc(p.name)} · prepared by LDM Construction · Rev ${s.rev}${s.client_sig_at ? ` · approved ${fmtDT(s.client_sig_at)}` : ""}</p></div>
+    <div class="row"><span class="st ${pending ? "client" : "ok"}">${pending ? "Waiting for your approval" : "Approved"}</span></div></div>
+  <div class="${pending ? "sg-two" : ""}"><div><div class="sg-tool">${modeSeg}<span class="small muted">Construction runs ${schFmt(c.start, true)} to ${schFmt(c.end, true)}.</span></div>${schChart(s, { client: true, showPct: s.status === "approved", side: pending, mode })}</div>
+  ${pending ? `<div class="card sg-sign"><h2>Approve this schedule</h2><p class="small muted" style="margin-top:0">Construction runs <b style="color:#111">${schFmt(c.start, true)} to ${schFmt(c.end, true)}</b> (about ${Math.max(1, Math.round((schD(c.end) - schD(c.start)) / 864e5 / 30.4))} months).</p>
+    <div class="sg-ack"><label class="checkrow"><input type="checkbox" id="sg-ack"> <span>${esc(SCH_ACK)}</span></label></div>
+    <div class="f" style="margin-top:12px"><span>Your signature</span><div id="sg-sig" class="sig-inline"></div></div>
+    <label class="checkrow"><input type="checkbox" id="sg-agree"> I have reviewed this schedule and agree to it.</label>
+    <div class="row"><button class="btn primary" data-a="sg-capprove" style="flex:1">Sign and approve</button><button class="btn" data-a="sg-cchanges">Ask for changes</button></div>
+    <div id="sg-cmsg"></div></div>` : ""}</div>`;
+}
+
+/* ---------- editing ---------- */
+function schReadCrit() {
+  if (!SD) return; const g = id => (document.getElementById(id) || {}).value, c = SD.criteria = SD.criteria || {};
+  if (g("sg-start") !== undefined) Object.assign(c, { start: g("sg-start") || c.start, area: +g("sg-area") || 0, storeys: +g("sg-storeys") || 1, months: +g("sg-months") || 0, workdays: +g("sg-wd") || 6, holidays: g("sg-hol") || "regular" });
+}
+const schDirty = () => { SD_DIRTY = true; };
+function schLineForm(l, si) {
+  const s = SD, isNew = !l; l = l || { id: schUid(), ph: s.stages[si].ph, it: null, name: "", dur: 5, deps: [], pin: null, ms: false, edited: true, act: null };
+  if (isNew) { const prev = s.lines.filter(x => x.ph === l.ph && !x.ms).pop() || s.lines.filter(x => !x.ms).pop(); if (prev) l.deps = [{ id: prev.id, t: "FS", lag: 0 }]; }
+  const c = schCPM(s), others = s.lines.filter(x => x.id !== l.id && !x.ms);
+  S.sgEdit = { line: JSON.parse(JSON.stringify(l)), isNew };
+  const depRow = (d, i) => `<div class="row sg-dep" data-i="${i}">Starts <input type="number" step="1" data-dk="lag" value="${+d.lag || 0}" style="width:64px"> work days after <select data-dk="id">${others.map(o => `<option value="${o.id}" ${o.id === d.id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select>
+    <select data-dk="t"><option value="FS" ${d.t !== "SS" ? "selected" : ""}>finishes</option><option value="SS" ${d.t === "SS" ? "selected" : ""}>starts</option></select><button type="button" class="btn sm" data-a="sg-deprm" data-i="${i}" aria-label="Remove link">✕</button></div>`;
+  openModal(`<h2>${isNew ? "Add line" : l.ms ? "Edit milestone" : "Edit line"}</h2>
+    <div class="fg"><label class="f wide" for="sl-name">Name<input id="sl-name" value="${esc(l.name)}" placeholder="e.g. Septic tank"></label>
+      ${l.ms ? "" : `<label class="f" for="sl-stage">Stage<select id="sl-stage">${s.stages.map(st => `<option value="${esc(st.ph)}" ${st.ph === l.ph ? "selected" : ""}>${esc(st.name)}</option>`).join("")}</select></label>
+      <label class="f" for="sl-dur">Work days<input id="sl-dur" type="number" min="1" step="1" value="${+l.dur || 1}"></label>`}
+      <label class="f" for="sl-pin">Start<select id="sl-pinmode"><option value="">As early as its links allow</option><option value="pin" ${l.pin ? "selected" : ""}>Not before a date</option></select><input id="sl-pin" type="date" value="${esc(l.pin || (c.n[l.id] || {}).start || "")}" ${l.pin ? "" : "hidden"}></label></div>
+    <div class="sec">Links (critical path) <span class="small muted" style="font-weight:400;text-transform:none;letter-spacing:0">a negative number, or "starts", lets works overlap</span></div>
+    <div id="sl-deps">${(l.deps || []).map(depRow).join("") || `<p class="small muted" style="margin:0">No links: it starts at construction start${l.pin ? " or on its date" : ""}.</p>`}</div>
+    <button type="button" class="btn sm" data-a="sg-depadd" style="align-self:flex-start">+ Add link</button>
+    <div class="row end"><div>${!isNew ? `<button class="btn danger" data-a="sg-linedel" data-id="${l.id}">Remove line</button>` : ""}</div><div class="row"><button class="btn" data-a="close">Cancel</button><button class="btn primary" data-a="sg-linesave">Save line</button></div></div>`);
+  schLineForm.depRow = depRow;
+}
+function schReadLineForm() {
+  const e = S.sgEdit; if (!e) return null; const l = e.line, g = id => document.getElementById(id);
+  l.name = g("sl-name").value.trim() || "Untitled"; if (g("sl-stage")) l.ph = g("sl-stage").value; if (g("sl-dur")) l.dur = Math.max(1, Math.round(+g("sl-dur").value || 1));
+  l.pin = g("sl-pinmode").value === "pin" && g("sl-pin").value ? g("sl-pin").value : null;
+  l.deps = [...document.querySelectorAll("#sl-deps .sg-dep")].map(r => ({ id: r.querySelector('[data-dk="id"]').value, t: r.querySelector('[data-dk="t"]').value, lag: Math.round(+r.querySelector('[data-dk="lag"]').value || 0) })).filter(d => d.id && d.id !== l.id);
+  return l;
+}
+async function schSave(status, extra) {
+  schReadCrit(); const s = SD; if (!s) return null;
+  const body = { criteria: s.criteria, stages: s.stages, lines: s.lines, ...(status ? { status } : {}), ...(extra || {}) };
+  const r = await sb.from("schedules").update(body).eq("id", s.id).select().single();
+  if (r.error) throw r.error;
+  const i = S.schedules.findIndex(x => x.id === s.id); if (i >= 0) S.schedules[i] = r.data; SD = JSON.parse(JSON.stringify(r.data)); SD_DIRTY = false; return r.data;
+}
+// actual progress -> the project's phase progress (items by their own %, phases without items by their lines)
+async function schSyncProgress(s) {
+  const p = S.projects.find(x => x.id === s.project_id); if (!p) return;
+  const d0 = derive(p), ids = allPhaseIds(p), pp = p.phaseProgress ? { ...p.phaseProgress } : Object.fromEntries(ids.map((x, i) => [x, i < ids.indexOf(d0.phase) ? 100 : 0]));
+  let changed = false;
+  const work = schWork(s).filter(l => ids.includes(l.ph));
+  work.filter(l => l.it && itemsOf(p, l.ph).some(it => it.id === l.it)).forEach(l => { const k = l.ph + "/" + l.it, v = Math.round(schActPct(l)); if (+pp[k] !== v) { pp[k] = v; changed = true; } });
+  [...new Set(work.map(l => l.ph))].forEach(ph => {
+    if (itemsOf(p, ph).length) { const v = phasePct({ ...p, phaseProgress: pp }, ph); if (+pp[ph] !== v) { pp[ph] = v; changed = true; } return; }
+    const L = work.filter(l => l.ph === ph), tot = L.reduce((a, l) => a + +l.dur, 0) || 1, v = Math.round(L.reduce((a, l) => a + +l.dur * schActPct(l), 0) / tot);
+    if (+pp[ph] !== v) { pp[ph] = v; changed = true; } });
+  if (!changed) return;
+  const d = { ...p, phaseProgress: pp, updatedAt: new Date().toISOString() }; delete d.id; Object.assign(d, derive(d));
+  await write("projects/" + p.id, d);
+}
+let SCH_ACT_T = null;
+async function schSaveActual(s) {
+  const r = await sb.from("schedules").update({ lines: s.lines }).eq("id", s.id).select().single();
+  if (r.error) { toast(friendly(r.error)); return; }
+  const i = S.schedules.findIndex(x => x.id === s.id); if (i >= 0) S.schedules[i] = r.data;
+  try { await schSyncProgress(r.data); } catch (e) { console.warn(e); }
+  render(); toast("Actual progress saved");
+}
+
+/* ---------- actions ---------- */
+document.addEventListener("click", async e => {
+  const el = e.target.closest && e.target.closest("[data-a^=sg-]"); if (!el) return;
+  e.preventDefault(); const a = el.dataset.a, id = el.dataset.id;
+  if (typeof PV !== "undefined" && PV && !["sg-open", "sg-back", "sg-mode"].includes(a)) { toast("This view is read only."); return; }
+  try {
+    if (a === "sg-open") { S.schedId = id; S.schedNew = false; SD = null; location.hash = "schedule"; render(); window.scrollTo(0, 0); }
+    else if (a === "sg-back") { if (SD_DIRTY && !confirm("Leave without saving your changes?")) return; S.schedNew = false; SD = null; location.hash = "schedules"; render(); }
+    else if (a === "sg-mode") { if (IS("client")) S.schedModeC = el.dataset.m; else S.schedMode = el.dataset.m; schReadCrit(); render(); }
+    else if (a === "sg-new") { S.schedNew = true; location.hash = "schedule"; render(); }
+    else if (a === "sg-create") {
+      const pid = document.getElementById("sg-proj").value, p = schProj(pid); if (!pid) return;
+      const draft = schOpenFor(pid)[0]; if (draft) { S.schedNew = false; S.schedId = draft.id; SD = null; render(); toast("This project already has a schedule in preparation."); return; }
+      const ap = schApproved(pid), rev = Math.max(-1, ...(S.schedules || []).filter(x => x.project_id === pid).map(x => x.rev)) + 1;
+      const crit = ap ? ap.criteria : schDefaultCrit(p);
+      el.disabled = true;
+      const r = await sb.from("schedules").insert({ project_id: pid, rev, status: "draft", criteria: crit, stages: ap ? ap.stages : [], lines: ap ? ap.lines : [] }).select().single();
+      if (r.error) throw r.error;
+      S.schedules.unshift(r.data); S.schedNew = false; S.schedId = r.data.id; SD = null; render();
+    }
+    else if (a === "sg-scope") { schReadCrit(); const ph = el.dataset.ph, sc = SD.criteria.scope = SD.criteria.scope || []; const i = sc.indexOf(ph); if (i >= 0) sc.splice(i, 1); else { const order = schConsPhases(schProj(SD.project_id)); sc.push(ph); sc.sort((x, y) => order.indexOf(x) - order.indexOf(y)); } schDirty(); render(); }
+    else if (a === "sg-gen") { schReadCrit(); if (!SD.criteria.scope || !SD.criteria.scope.length) { toast("Choose at least one phase in the scope."); return; }
+      const g = schGenerate(schProj(SD.project_id), SD.criteria, SD); const extra = SD.stages.filter(st => !SD.criteria.scope.includes(st.ph) && !allPhaseIds(schProj(SD.project_id)).includes(st.ph));
+      SD.stages = g.stages.concat(extra); SD.lines = g.lines.concat(SD.lines.filter(l => extra.some(st => st.ph === l.ph)));
+      schDirty(); render(); toast("Schedule generated. Adjust anything below, then save."); }
+    else if (a === "sg-save") { el.disabled = true; await schSave(); render(); toast("Draft saved"); }
+    else if (a === "sg-send") { if (!SD.lines.length) { toast("Generate the schedule first."); return; } el.disabled = true; await schSave("review", { sent_at: new Date().toISOString() }); SD = null; render(); toast("Sent to Engr. Lester for approval"); }
+    else if (a === "sg-approve") { if (!SD.lines.length) { toast("Generate the schedule first."); return; } el.disabled = true; await schSave("client", { owner_approved_at: new Date().toISOString(), owner_note: "" }); SD = null; render(); toast("Approved and sent to the client for their approval"); }
+    else if (a === "sg-return") { const note = prompt("What should be changed?") || ""; if (!note.trim()) return; el.disabled = true; await schSave("returned", { owner_note: note.trim() }); SD = null; render(); toast("Returned with your notes"); }
+    else if (a === "sg-delete") { if (!el.dataset.armed) { el.dataset.armed = 1; el.textContent = "Click again to delete"; return; } await q(sb.from("schedules").delete().eq("id", SD.id)); S.schedules = S.schedules.filter(x => x.id !== SD.id); SD = null; location.hash = "schedules"; render(); toast("Draft deleted"); }
+    else if (a === "sg-unsend") { await q(sb.from("schedules").update({ status: "draft" }).eq("id", id || S.schedId)); await schLoad(); toast("Taken back. The client no longer sees it."); }
+    else if (a === "sg-revise") {
+      const s = schOf(S.schedId); const open = schOpenFor(s.project_id)[0]; if (open) { S.schedId = open.id; SD = null; render(); toast("A revision is already in preparation."); return; }
+      el.disabled = true;
+      const r = await sb.from("schedules").insert({ project_id: s.project_id, rev: s.rev + 1, status: "draft", criteria: s.criteria, stages: s.stages, lines: s.lines }).select().single();
+      if (r.error) throw r.error; S.schedules.unshift(r.data); S.schedId = r.data.id; SD = null; render(); toast(`Rev ${r.data.rev} started. The approved Rev ${s.rev} stays in force until the client approves this one.`);
+    }
+    // stages and lines
+    else if (a === "sg-addstage") { schReadCrit(); const nm = (prompt("Name of the new stage") || "").trim(); if (!nm) return; SD.stages.push({ ph: "x" + schUid(), name: nm }); schDirty(); render(); }
+    else if (a === "sg-rename") { const st = SD.stages[+el.dataset.i]; const nm = (prompt("Stage name", st.name) || "").trim(); if (!nm) return; st.name = nm; schDirty(); render(); }
+    else if (a === "sg-stup" || a === "sg-stdn") { const i = +el.dataset.i, j = a === "sg-stup" ? i - 1 : i + 1; if (j < 0 || j >= SD.stages.length) return; [SD.stages[i], SD.stages[j]] = [SD.stages[j], SD.stages[i]]; schDirty(); render(); }
+    else if (a === "sg-stdel") { const i = +el.dataset.i, st = SD.stages[i]; if (!el.dataset.armed) { el.dataset.armed = 1; el.textContent = "Sure?"; return; }
+      const gone = new Set(SD.lines.filter(l => l.ph === st.ph && !l.ms).map(l => l.id)); SD.lines = SD.lines.filter(l => !gone.has(l.id)); SD.lines.forEach(l => { l.deps = (l.deps || []).filter(d => !gone.has(d.id)); });
+      SD.stages.splice(i, 1); if (SD.criteria.scope) SD.criteria.scope = SD.criteria.scope.filter(x => x !== st.ph); schDirty(); render(); }
+    else if (a === "sg-up" || a === "sg-dn") { const i = SD.lines.findIndex(l => l.id === id), me = SD.lines[i];
+      const same = SD.lines.map((l, k) => [l, k]).filter(([l]) => l.ph === me.ph && !l.ms).map(([, k]) => k), pos = same.indexOf(i), j = same[a === "sg-up" ? pos - 1 : pos + 1];
+      if (j == null) return; [SD.lines[i], SD.lines[j]] = [SD.lines[j], SD.lines[i]]; schDirty(); render(); }
+    else if (a === "sg-del") { const l = SD.lines.find(x => x.id === id); if (!el.dataset.armed) { el.dataset.armed = 1; el.textContent = "?"; el.title = "Click again to remove"; return; }
+      SD.lines.forEach(x => { if (x.deps.some(d => d.id === id)) x.deps = x.deps.filter(d => d.id !== id).concat(x.deps.some(d => d.id !== id) ? [] : (l.deps || [])); });
+      SD.lines = SD.lines.filter(x => x.id !== id); schDirty(); render(); }
+    else if (a === "sg-addline") { schReadCrit(); schLineForm(null, +el.dataset.i); }
+    else if (a === "sg-line") { schReadCrit(); schLineForm(SD.lines.find(l => l.id === id)); }
+    else if (a === "sg-depadd") { const box = document.getElementById("sl-deps"), l = schReadLineForm(), others = SD.lines.filter(x => x.id !== l.id && !x.ms); if (!others.length) return;
+      const at = SD.lines.findIndex(x => x.id === l.id), above = (at > 0 ? SD.lines.slice(0, at) : SD.lines.filter(x => x.ph === l.ph)).filter(x => !x.ms && x.id !== l.id).pop() || others[0];
+      l.deps.push({ id: above.id, t: "FS", lag: 0 }); box.innerHTML = l.deps.map(schLineForm.depRow).join(""); }
+    else if (a === "sg-deprm") { const l = schReadLineForm(); l.deps.splice(+el.dataset.i, 1); document.getElementById("sl-deps").innerHTML = l.deps.map(schLineForm.depRow).join("") || `<p class="small muted" style="margin:0">No links.</p>`; }
+    else if (a === "sg-linesave") { const l = schReadLineForm(); l.edited = true; const i = SD.lines.findIndex(x => x.id === l.id);
+      if (i >= 0) SD.lines[i] = l; else { const lastIn = SD.lines.map((x, k) => [x, k]).filter(([x]) => x.ph === l.ph && !x.ms).pop(); const at = lastIn ? lastIn[1] + 1 : SD.lines.findIndex(x => x.ms); SD.lines.splice(at < 0 ? SD.lines.length : at, 0, l); }
+      if (schCPM(SD).loops) toast("One of the links loops back to this line, so it is ignored. Check the links.");
+      closeModal(); S.sgEdit = null; schDirty(); render(); }
+    else if (a === "sg-linedel") { closeModal(); const fake = document.createElement("button"); fake.dataset.armed = 1; const l = SD.lines.find(x => x.id === id);
+      SD.lines.forEach(x => { if (x.deps.some(d => d.id === id)) x.deps = x.deps.filter(d => d.id !== id).concat(x.deps.some(d => d.id !== id) ? [] : (l.deps || [])); }); SD.lines = SD.lines.filter(x => x.id !== id); schDirty(); render(); }
+    // actual progress (approved schedules)
+    else if (a === "sg-acttog") { const s = schOf(S.schedId), l = s.lines.find(x => x.id === id); l.act = { ...(l.act || {}), on: !(l.act && l.act.on) }; render(); if (!l.act.on && !l.act.s && !l.act.pct) return; await schSaveActual(s); }
+    // client
+    else if (a === "sg-capprove" || a === "sg-cchanges") {
+      const s = (S.schedules || []).find(x => x.status === "client" && (!S.schedId || x.id === S.schedId)) || (S.schedules || []).find(x => x.status === "client"); if (!s) return;
+      const msg = t => { document.getElementById("sg-cmsg").innerHTML = `<div class="amsg bad">${esc(t)}</div>`; };
+      if (a === "sg-cchanges") { const note = prompt("What would you like us to change in the schedule?") || ""; if (!note.trim()) return; el.disabled = true; await q(sb.rpc("respond_schedule", { sid: s.id, accept: false, note: note.trim(), sig: "", ack: false })); await schLoad(); toast("Sent. LDM will prepare a revised schedule."); return; }
+      if (!document.getElementById("sg-ack").checked) return msg("Please tick the acknowledgement first.");
+      const sig = SG_PAD ? await SG_PAD.get() : ""; if (!sig) return msg("Please sign in the signature box.");
+      if (!document.getElementById("sg-agree").checked) return msg("Please tick that you have reviewed the schedule and agree to it.");
+      el.disabled = true; await q(sb.rpc("respond_schedule", { sid: s.id, accept: true, note: "", sig, ack: true })); await schLoad(); toast("Thank you. The schedule is approved.");
+    }
+  } catch (err) { toast(friendly(err)); el.disabled = false; }
+});
+document.addEventListener("change", e => {
+  const t = e.target;
+  if (t.id === "sl-pinmode") { const pin = document.getElementById("sl-pin"); if (pin) pin.hidden = t.value !== "pin"; return; }
+  if (SD && t.closest && t.closest(".sg-crit")) { schReadCrit(); schDirty(); if (t.id === "sg-area" || t.id === "sg-storeys") render(); return; }
+  if (t.dataset && t.dataset.act) { // actual started / finished / % done
+    const s = schOf(S.schedId); if (!s) return; const l = s.lines.find(x => x.id === t.dataset.id); if (!l) return; const a = l.act = { ...(l.act || {}), on: true };
+    if (t.dataset.act === "pct") { a.pct = Math.max(0, Math.min(100, Math.round(+t.value || 0))); if (a.pct >= 100 && !a.f) a.f = schIso(new Date()); if (a.pct < 100) a.f = ""; if (a.pct > 0 && !a.s) a.s = schIso(new Date()); }
+    else { a[t.dataset.act] = t.value || ""; if (t.dataset.act === "f" && a.f) { a.pct = 100; if (!a.s) a.s = a.f; } if (t.dataset.act === "f" && !a.f && +a.pct >= 100) a.pct = 90; }
+    clearTimeout(SCH_ACT_T); SCH_ACT_T = setTimeout(() => schSaveActual(s), 150);
+  }
+});
+// drag a bar to move it, or its right end to change the work days
+let SG_DRAG = null;
+document.addEventListener("pointerdown", e => {
+  const b = e.target.closest && e.target.closest(".sg-bar[data-bar]"); if (!b || !SD) return;
+  const r = b.getBoundingClientRect(), resize = e.clientX > r.right - 9;
+  SG_DRAG = { id: b.dataset.bar, el: b, x0: e.clientX, l0: parseFloat(b.style.left), w0: parseFloat(b.style.width), resize, moved: false };
+  b.setPointerCapture(e.pointerId); e.preventDefault();
+});
+document.addEventListener("pointermove", e => { const d = SG_DRAG; if (!d) return; const dx = e.clientX - d.x0; if (Math.abs(dx) > 3) d.moved = true;
+  if (d.resize) d.el.style.width = Math.max(schChart.ppd, d.w0 + dx) + "px"; else d.el.style.left = d.l0 + dx + "px"; });
+document.addEventListener("pointerup", e => {
+  const d = SG_DRAG; SG_DRAG = null; if (!d || !d.moved || !SD) return;
+  const l = SD.lines.find(x => x.id === d.id); if (!l) return; const c = schCPM(SD), n = c.n[l.id], ppd = schChart.ppd;
+  const dd = Math.round((e.clientX - d.x0) / ppd);
+  if (d.resize) { const endIso = schIso(new Date(schD(n.end).getTime() + dd * 864e5)); l.dur = Math.max(1, schIdx(c.cal, endIso) - n.es + (c.cal[schIdx(c.cal, endIso)] === endIso ? 1 : 0)); }
+  else { const want = schIso(new Date(schD(n.start).getTime() + dd * 864e5)); l.pin = c.cal[schIdx(c.cal, want)];
+    const c2 = schCPM(SD); if (c2.n[l.id].start > l.pin) toast(`${l.name} can't start before the lines it is linked to. Click its name to change the links so works can overlap.`); }
+  l.edited = true; schDirty(); render();
+});
+
+/* ---------- wiring ---------- */
+VIEWS.schedules = vSchedules; VIEWS.schedule = vSchedule;
+{ const i = NAV.owner.findIndex(e => e[0] === "progress"); NAV.owner.splice(i + 1, 0, ["schedules", "Schedules"]); }
+NAV.employee.splice(1, 0, ["schedules", "Schedules"]);
+NAV.client.splice(1, 0, ["schedule", "Schedule"]);
+{ const a0 = allowed; allowed = function () { const r = a0.apply(this, arguments); return IS("client") ? r : r.concat(["schedule"]); }; }
+let SG_PAD = null;
+{ const r0 = render; render = function () {
+  if (S.loaded && S.schedules === null && !S.schedLoading && ROLE) schLoad();
+  r0.apply(this, arguments);
+  const v = current(); document.querySelectorAll("#nav a").forEach(a => { if (v === "schedule" && a.dataset.v === "schedules") a.classList.add("on"); });
+  const box = document.getElementById("sg-sig"); if (box && !box.dataset.on && typeof sigMount === "function") { box.dataset.on = 1; SG_PAD = sigMount(box, {}); }
+}; }
+// Dashboard: projects behind schedule
+{ const o0 = vOverview; vOverview = function () { const h = o0.apply(this, arguments); if (!S.schedules || !S.schedules.length) return h;
+  const st = S.projects.map(p => ({ p, s: schApproved(p.id) })).filter(x => x.s).map(x => ({ ...x, st: schStatus(x.s) })), behind = st.filter(x => x.st.st === "behind");
+  const rev = (S.schedules || []).filter(x => x.status === "review").length;
+  if (!st.length && !rev) return h;
+  const card = `<div class="card sg-dash ${behind.length ? "hot" : ""}"><div class="row" style="justify-content:space-between;align-items:baseline"><h2 style="margin:0">Schedules</h2><a href="#schedules" class="small">All schedules →</a></div>
+    <p style="margin:6px 0 0">${behind.length ? `<b class="neg">${behind.length} project${behind.length > 1 ? "s" : ""} behind schedule:</b> ${behind.map(x => `<a href="#" data-a="sg-open" data-id="${x.s.id}">${esc(x.p.name)}</a> (${x.st.days} days)`).join(", ")}` : `All ${st.length} scheduled project${st.length === 1 ? " is" : "s are"} on track or ahead.`}${rev ? ` · <b>${rev}</b> waiting for your approval` : ""}</p></div>`;
+  const at = h.indexOf('<div class="grid-tiles">'); return at < 0 ? card + h : h.slice(0, at) + card + h.slice(at); }; VIEWS.overview = vOverview; }
+// Client: schedule waiting for approval
+{ const b0 = attentionBox; attentionBox = function () { let h = b0.apply(this, arguments); const pend = (S.schedules || []).filter(x => x.status === "client"); if (!pend.length) return h;
+  const li = pend.map(s => `<li><span class="ai">▤</span><div><b>Construction schedule to approve</b><span class="small muted">${esc(projName(s.project_id))} · please review and sign</span></div><a href="#schedule" class="btn sm">Review</a></li>`).join("");
+  if (!h) return `<div class="card attn"><h2>Needs your attention <span class="n">${pend.length}</span></h2><ul>${li}</ul></div>`;
+  return h.replace(/<span class="n">(\d+)<\/span>/, (m, n) => `<span class="n">${+n + pend.length}</span>`).replace("<ul>", "<ul>" + li); }; }
+if (ROLE && S.loaded) { buildNav(); render(); }
