@@ -851,3 +851,33 @@ button.chip.on { background: #e6f7f6; border-color: var(--brand); color: var(--a
   .sg-lab .sg-ctl button { padding: 0 3px; }
 }
 .ntf { display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; }
+
+/* schedule PDF: A4 landscape pages */
+#sch-print { position: fixed; left: -10000px; top: 0; }
+.spage { width: 297mm; height: 210mm; padding: 9mm 11mm 0; background: #fff; position: relative; box-sizing: border-box; overflow: hidden; color: #111; font-family: var(--body); }
+.sp-head { display: flex; justify-content: space-between; align-items: center; border-bottom: .6mm solid var(--brand); padding-bottom: 2.5mm; margin-bottom: 3mm; }
+.sp-head img { height: 10mm; } .sp-head div { text-align: right; display: flex; flex-direction: column; }
+.sp-head b { font: 800 13pt var(--display); letter-spacing: .04em; } .sp-head span { font-size: 8.5pt; color: #556; }
+.sp-info { display: grid; grid-template-columns: repeat(6, 1fr); gap: 3mm; margin-bottom: 3mm; }
+.sp-info div { display: flex; flex-direction: column; } .sp-info span { font-size: 6.5pt; text-transform: uppercase; letter-spacing: .06em; color: #667; } .sp-info b { font-size: 8.5pt; }
+.sg-print { border-radius: 0; }
+.sg-print .sg-lab { position: static; font-size: 9px; padding: 2px 6px; } .sg-print .sg-lab.sub { padding-left: 14px; }
+.sg-print .sg-row { min-height: 20px; } .sg-print .sg-row.tall { min-height: 26px; } .sg-print .sg-head { min-height: 22px; position: static; }
+.sg-print .sg-bar { top: 5px; height: 10px; } .sg-print .sg-row.tall .sg-bar { top: 4px; height: 9px; } .sg-print .sg-abar { top: 15px; height: 6px; }
+.sg-print .sg-sbar { top: 8px; height: 5px; } .sg-print .sg-dia { top: 4px; width: 10px; height: 10px; } .sg-print .sg-dl { top: 3px; font-size: 8px; }
+.sg-print .sg-col { font-size: 8px; padding: 3px; } .sg-print .sg-pc { font-size: 8.5px; min-width: 28px; } .sg-print .sg-tog, .sg-print .sg-ctl { display: none; }
+.sg-print .sg-ttag { font-size: 7px; } .sg-print .sg-stage .sg-lab { font-size: 8.5px; }
+.sp-end .sg-legend { margin: 2mm 0; font-size: 8px; }
+.sp-ack { font-size: 8pt; color: #445; margin: 1mm 0 2mm; background: #fffaf0; border: .3mm solid #f1dfb8; border-radius: 1.5mm; padding: 1.5mm 2.5mm; }
+.sp-signs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10mm; padding-top: 12mm; }
+.sp-signs > div { display: flex; flex-direction: column; position: relative; font-size: 8.5pt; }
+.sp-signs .esig { position: absolute; bottom: 100%; margin-bottom: -1.5mm; left: 2mm; height: 12mm; max-width: 50mm; }
+.sp-sl { border-top: .3mm solid #111; margin-bottom: 1mm; } .sp-signs span:not(.sp-sl) { font-size: 7pt; color: #667; }
+.sp-foot { position: absolute; left: 11mm; right: 11mm; bottom: 4mm; display: flex; justify-content: space-between; font-size: 7pt; color: #889; border-top: .2mm solid #e3e7e7; padding-top: 1.5mm; }
+@page sched { size: A4 landscape; margin: 0; }
+@media print {
+  body.printing-sched > *:not(#sch-print) { display: none !important; }
+  body.printing-sched #sch-print { position: static; left: 0; }
+  body.printing-sched .spage { page: sched; break-after: page; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body.printing-sched .spage:last-child { break-after: auto; }
+}

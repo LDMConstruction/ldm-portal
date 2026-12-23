@@ -164,9 +164,9 @@ function schChart(s, o) {
   let start = schD(c.start || today), end = schD(c.end || today); end.setDate(end.getDate() + 7);
   if (mode === "week") { while (start.getDay() !== 1) start.setDate(start.getDate() - 1); }
   else { start = new Date(start.getFullYear(), start.getMonth(), 1); end = new Date(end.getFullYear(), end.getMonth() + 1, 1); }
-  const days = Math.max(7, Math.round((end - start) / 864e5)), labW = edit ? 380 : client ? 290 : 340;
+  const days = Math.max(7, Math.round((end - start) / 864e5)), labW = o.lab || (edit ? 380 : client ? 290 : 340);
   const avail = Math.max(520, ((document.getElementById("view") || {}).clientWidth || 1000) - labW - (o.side ? 400 : 40));
-  const ppd = mode === "week" ? 12 : Math.max(2.2, Math.min(9, avail / days)), W = Math.round(days * ppd);
+  const ppd = o.fit ? o.fit / days : mode === "week" ? 12 : Math.max(2.2, Math.min(9, avail / days)), W = Math.round(days * ppd);
   const x = iso => Math.round((schD(iso) - start) / 864e5 * ppd);
   const cols = [];
   if (mode === "week") { const d = new Date(start); let k = 1; while (d < end) { cols.push({ l: x(schIso(d)), w: 7 * ppd, t: `W${k}`, b: schFmt(schIso(d)) }); d.setDate(d.getDate() + 7); k++; } }
@@ -177,7 +177,7 @@ function schChart(s, o) {
   const pc = (v, late) => `<span class="sg-pc ${late ? "late" : ""}">${Math.round(v)}%</span>`;
   const st = s.status === "approved" ? schStatus(s) : null, ti = st ? schIdx(c.cal, today) : 0;
   const lateOf = l => st && schActPct(l) < 100 && ti > c.n[l.id].es && schActPct(l) + 0.001 < Math.min(100, (ti - c.n[l.id].es) / Math.max(1, +l.dur) * 100) - 10;
-  let h = `<div class="sg" style="--lw:${labW}px;--tw:${W}px"><div class="sg-scroll"><div class="sg-in">
+  let h = `<div class="sg ${o.fit ? "sg-print" : ""}" style="--lw:${labW}px;--tw:${W}px"><div class="sg-scroll"><div class="sg-in">
     <div class="sg-row sg-head"><div class="sg-lab"><span>${client ? "Work" : "Line"}</span>${showPct ? "<span>Done</span>" : edit ? "<span>Work days</span>" : ""}</div><div class="sg-track">${cols.map(cc => `<span class="sg-col" style="left:${cc.l}px;width:${cc.w}px">${cc.t}${cc.b ? `<b>${cc.b}</b>` : ""}</span>`).join("")}${tdX != null && !edit ? `<span class="sg-ttag" style="left:${tdX}px">Today</span>` : ""}</div></div>`;
   const stages = s.stages || [];
   stages.forEach((sg, si) => {
@@ -202,7 +202,7 @@ function schChart(s, o) {
   if (edit) h += `<div class="sg-row sg-add"><div class="sg-lab"><a href="#" data-a="sg-addstage">+ Add stage</a></div><div class="sg-track" style="${grid}"></div></div>`;
   h += `</div></div></div>`;
   h += `<div class="legend sg-legend"><span><i style="background:var(--brand)"></i>Planned</span>${client ? "" : `<span><i style="background:#0b6f6a"></i>Critical path</span>`}${showAct ? `<span><i style="background:#2b3a3a"></i>Actual, finished</span><span><i class="sg-open-i"></i>Actual, ongoing</span>` : ""}${edit ? `<span><i style="background:#fff;outline:2px dashed #111"></i>Moved by hand</span>` : `<span><i style="background:var(--red,#e0464d);width:2px"></i>Today</span>`}${showPct ? `<span><b style="color:var(--accent)">%</b> done${client ? "" : ` · <b style="color:#c0353b">%</b> behind plan`}</span>` : ""}</div>`;
-  schChart.ppd = ppd; schChart.start = schIso(start);
+  if (!o.fit) { schChart.ppd = ppd; schChart.start = schIso(start); }
   return h;
 }
 
@@ -253,7 +253,7 @@ function vSchedule() {
     const ap = new Set(applicable(p)), phs = schConsPhases(p);
     const inp = (id, label, v, extra) => `<label class="f" for="${id}">${label}<input id="${id}" ${extra || ""} value="${esc(v ?? "")}"></label>`;
     return `<div class="head"><div>${back}<h1>Construction Schedule · ${esc(p.name)}</h1><p class="sub">Rev ${s.rev} · <span class="st ${stt[1]}">${stt[0]}</span>${c.loops ? ` · <span class="neg">${c.loops} link${c.loops > 1 ? "s" : ""} loop back and ${c.loops > 1 ? "are" : "is"} ignored</span>` : ""}</p></div>
-      <div class="row"><button class="btn" data-a="sg-save">Save draft</button>${IS("owner") ? `<button class="btn primary" data-a="sg-approve">Approve and send to client</button>` : `<button class="btn primary" data-a="sg-send">Send to Engr. Lester for approval</button>`}${s.status !== "review" ? `<button class="btn danger" data-a="sg-delete">Delete draft</button>` : `<button class="btn" data-a="sg-return">Return with notes</button>`}</div></div>
+      <div class="row"><button class="btn" data-a="sg-pdf" data-id="${s.id}">Download PDF</button><button class="btn" data-a="sg-save">Save draft</button>${IS("owner") ? `<button class="btn primary" data-a="sg-approve">Approve and send to client</button>` : `<button class="btn primary" data-a="sg-send">Send to Engr. Lester for approval</button>`}${s.status !== "review" ? `<button class="btn danger" data-a="sg-delete">Delete draft</button>` : `<button class="btn" data-a="sg-return">Return with notes</button>`}</div></div>
     ${notes}
     <div class="card"><h2>Criteria · the portal builds the schedule from these</h2>
       <div class="fg sg-crit">${inp("sg-start", "Construction start", crit.start, 'type="date"')}${inp("sg-area", "Floor area (sqm)", crit.area, 'type="number" min="10" step="1"')}
@@ -269,7 +269,7 @@ function vSchedule() {
   // read-only for the team: waiting for the client, approved (with actual progress), or an old revision
   const isApp = s.status === "approved", st = isApp ? schStatus(s) : null;
   return `<div class="head"><div>${back}<h1>Construction Schedule · ${esc(p.name)}</h1><p class="sub">Rev ${s.rev} · <span class="st ${stt[1]}">${stt[0]}</span>${s.client_sig_at ? ` · signed by ${esc(s.client_name || "the client")}, ${fmtDT(s.client_sig_at)}` : ""}</p></div>
-    <div class="row">${isApp ? `<span class="st ${SCH_ST[st.st][1]}">${SCH_ST[st.st][0]}${st.started && st.days ? ` · ${Math.abs(st.days)} day${Math.abs(st.days) > 1 ? "s" : ""}` : ""}</span><button class="btn" data-a="sg-revise">Revise schedule (Rev ${s.rev + 1})</button>` : ""}${IS("owner") && s.status === "client" ? `<button class="btn" data-a="sg-unsend">Take back from client</button>` : ""}</div></div>
+    <div class="row"><button class="btn" data-a="sg-pdf" data-id="${s.id}">Download PDF</button>${isApp ? `<span class="st ${SCH_ST[st.st][1]}">${SCH_ST[st.st][0]}${st.started && st.days ? ` · ${Math.abs(st.days)} day${Math.abs(st.days) > 1 ? "s" : ""}` : ""}</span><button class="btn" data-a="sg-revise">Revise schedule (Rev ${s.rev + 1})</button>` : ""}${IS("owner") && s.status === "client" ? `<button class="btn" data-a="sg-unsend">Take back from client</button>` : ""}</div></div>
   ${notes}
   ${isApp ? `<div class="grid-tiles"><div class="tile"><span class="k">Planned by today</span><span class="v">${Math.round(st.planned)}%</span><span class="h">of the whole schedule</span></div>
     <div class="tile ${st.st === "behind" ? "hot" : ""}"><span class="k">Actual accomplishment</span><span class="v">${Math.round(st.actual)}%</span><span class="h">${st.started ? (st.actual >= st.planned ? `${Math.round(st.actual - st.planned)} points ahead` : `${Math.round(st.planned - st.actual)} points behind`) : "construction hasn't started"}</span></div>
@@ -298,7 +298,7 @@ function vClientSchedule() {
   const p = schProj(s.project_id), c = schCPM(s), pending = s.status === "client", mode = S.schedModeC || "month";
   const modeSeg = `<div class="seg"><button class="${mode === "week" ? "on" : ""}" data-a="sg-mode" data-m="week">Weekly</button><button class="${mode === "month" ? "on" : ""}" data-a="sg-mode" data-m="month">Monthly</button></div>`;
   return `<div class="head"><div><h1>Your Construction Schedule</h1><p class="sub">${esc(p.name)} · prepared by LDM Construction · Rev ${s.rev}${s.client_sig_at ? ` · approved ${fmtDT(s.client_sig_at)}` : ""}</p></div>
-    <div class="row"><span class="st ${pending ? "client" : "ok"}">${pending ? "Waiting for your approval" : "Approved"}</span></div></div>
+    <div class="row"><span class="st ${pending ? "client" : "ok"}">${pending ? "Waiting for your approval" : "Approved"}</span><button class="btn" data-a="sg-pdf" data-id="${s.id}">Download PDF</button></div></div>
   <div class="${pending ? "sg-two" : ""}"><div><div class="sg-tool">${modeSeg}<span class="small muted">Construction runs ${schFmt(c.start, true)} to ${schFmt(c.end, true)}.</span></div>${schChart(s, { client: true, showPct: s.status === "approved", side: pending, mode })}</div>
   ${pending ? `<div class="card sg-sign"><h2>Approve this schedule</h2><p class="small muted" style="margin-top:0">Construction runs <b style="color:#111">${schFmt(c.start, true)} to ${schFmt(c.end, true)}</b> (about ${Math.max(1, Math.round((schD(c.end) - schD(c.start)) / 864e5 / 30.4))} months).</p>
     <div class="sg-ack"><label class="checkrow"><input type="checkbox" id="sg-ack"> <span>${esc(SCH_ACK)}</span></label></div>
@@ -306,6 +306,49 @@ function vClientSchedule() {
     <label class="checkrow"><input type="checkbox" id="sg-agree"> I have reviewed this schedule and agree to it.</label>
     <div class="row"><button class="btn primary" data-a="sg-capprove" style="flex:1">Sign and approve</button><button class="btn" data-a="sg-cchanges">Ask for changes</button></div>
     <div id="sg-cmsg"></div></div>` : ""}</div>`;
+}
+
+/* ---------- PDF: A4 landscape, monthly chart, signatures on the last page ---------- */
+async function schPdf(s) {
+  const p = schProj(s.project_id), c = schCPM(s), client = IS("client"), isApp = s.status === "approved";
+  const LAB = 270, FIT = 762, PAGE_H = 794, months = Math.max(1, Math.round((schD(c.end) - schD(c.start)) / 864e5 / 30.4));
+  const chart = schChart(s, { mode: "month", client, actual: isApp && !client, showPct: isApp, fit: FIT, lab: LAB });
+  let host = document.getElementById("sch-print"); if (host) host.remove();
+  host = document.createElement("div"); host.id = "sch-print"; document.body.appendChild(host);
+  const tmp = document.createElement("div"); tmp.innerHTML = chart;
+  const headRow = tmp.querySelector(".sg-head").outerHTML, legend = tmp.querySelector(".sg-legend").outerHTML;
+  const rows = [...tmp.querySelectorAll(".sg-row")].filter(r => !r.classList.contains("sg-head") && !r.classList.contains("sg-add") && !r.classList.contains("sg-actrow"));
+  const ownerOk = ["client", "approved", "superseded"].includes(s.status) || !!s.owner_approved_at;
+  const info = `<div class="sp-info"><div><span>Project</span><b>${esc(p.name)}</b></div><div><span>Client</span><b>${esc(p.client || "")}</b></div><div><span>Location</span><b>${esc(p.location || "")}</b></div>
+    <div><span>Construction period</span><b>${schFmt(c.start, true)} to ${schFmt(c.end, true)}</b></div><div><span>Duration</span><b>${c.finish} work days · about ${months} month${months > 1 ? "s" : ""}</b></div><div><span>Revision</span><b>Rev ${s.rev} · ${esc((SCH_STAT[s.status] || [""])[0])}</b></div></div>`;
+  const signs = `<div class="sp-end">${legend}<p class="sp-ack">${esc(SCH_ACK)}</p>
+    <div class="sp-signs"><div><span class="sp-sl"></span><b>${esc((n => n && n !== "—" ? n : "LDM Construction")(nameOf(s.prepared_by)))}</b><span>Prepared by${s.sent_at ? " · " + schFmt(s.sent_at.slice(0, 10), true) : ""}</span></div>
+      <div>${ownerOk ? ownerSigImg() : ""}<span class="sp-sl"></span><b>Engr. Lester D. Miranda</b><span>Approved by · CEO / General Manager${s.owner_approved_at ? " · " + schFmt(s.owner_approved_at.slice(0, 10), true) : ""}</span></div>
+      <div>${s.client_sig ? sigImg(s.client_sig) : ""}<span class="sp-sl"></span><b>${esc(s.client_name || p.client || "Client")}</b><span>Client / Owner${s.client_sig_at ? " · approved " + fmtDT(s.client_sig_at) : " · signature over printed name and date"}</span></div></div></div>`;
+  const header = first => `<div class="sp-head"><img src="logo.png" alt="LDM Construction"><div><b>CONSTRUCTION SCHEDULE</b><span>${esc(p.name)} · Rev ${s.rev}</span></div></div>${first ? info : ""}`;
+  const footer = `<div class="sp-foot"><span>LDM Construction OPC · 2F Mandaue Foam Bldg, Shaw Boulevard, Addition Hills, Mandaluyong City</span><span class="sp-pg"></span></div>`;
+  const newPage = first => { const pg = document.createElement("div"); pg.className = "spage"; pg.innerHTML = header(first) + `<div class="sg sg-print" style="--lw:${LAB}px;--tw:${FIT}px"><div class="sg-in">${headRow}</div></div>` + footer; host.appendChild(pg); return pg; };
+  const limit = PAGE_H - 46; // the footer's room
+  let pg = newPage(true), body = pg.querySelector(".sg-in");
+  const bottom = el => el.getBoundingClientRect().bottom - pg.getBoundingClientRect().top;
+  for (const r of rows) { body.appendChild(r); if (bottom(body) > limit && body.children.length > 2) { body.removeChild(r); pg = newPage(false); body = pg.querySelector(".sg-in"); body.appendChild(r); } }
+  pg.querySelector(".sg").insertAdjacentHTML("afterend", signs);
+  if (bottom(pg.querySelector(".sp-end")) > limit) { const end = pg.querySelector(".sp-end"); pg = newPage(false); pg.querySelector(".sg").remove(); pg.querySelector(".sp-head").insertAdjacentElement("afterend", end); }
+  const pages = [...host.querySelectorAll(".spage")]; pages.forEach((x, i) => { x.querySelector(".sp-pg").textContent = `Page ${i + 1} of ${pages.length}`; });
+  await Promise.all([...host.querySelectorAll("img")].map(im => im.complete ? 0 : new Promise(r => { im.onload = im.onerror = r; })));
+  const name = `LDM Construction Schedule ${p.name} Rev ${s.rev}`.replace(/[\\/:*?"<>|]+/g, "");
+  const phone = matchMedia("(pointer: coarse)").matches || innerWidth <= 900;
+  const done = () => { document.body.classList.remove("printing-sched"); host.remove(); };
+  if (!phone || typeof PDF_LIBS === "undefined") { const t0 = document.title; document.title = name; document.body.classList.add("printing-sched"); addEventListener("afterprint", () => { document.title = t0; done(); }, { once: true }); window.print(); setTimeout(() => { if (!matchMedia("print").matches) { document.title = t0; done(); } }, 1500); return; }
+  const cover = document.createElement("div"); cover.className = "pdf-busy"; cover.textContent = "Preparing your PDF…"; document.body.appendChild(cover);
+  try { for (const src of PDF_LIBS) await loadScript(src);
+    const pdf = new window.jspdf.jsPDF({ unit: "mm", format: "a4", orientation: "landscape", compress: true });
+    for (let i = 0; i < pages.length; i++) { const cv = await html2canvas(pages[i], { scale: 2, backgroundColor: "#ffffff", logging: false, windowWidth: 1400 }); if (i) pdf.addPage("a4", "landscape"); pdf.addImage(cv.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, 297, 210); }
+    const blob = pdf.output("blob"), file = typeof File === "function" ? new File([blob], name + ".pdf", { type: "application/pdf" }) : null;
+    if (file && navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e && e.name === "AbortError") return; } }
+    const url = URL.createObjectURL(blob), a = document.createElement("a"); a.href = url; a.download = name + ".pdf"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (e) { console.error(e); toast("Couldn't make the PDF here. Try on a computer."); }
+  finally { cover.remove(); done(); }
 }
 
 /* ---------- editing ---------- */
@@ -374,8 +417,9 @@ async function schSaveActual(s) {
 document.addEventListener("click", async e => {
   const el = e.target.closest && e.target.closest("[data-a^=sg-]"); if (!el) return;
   e.preventDefault(); const a = el.dataset.a, id = el.dataset.id;
-  if (typeof PV !== "undefined" && PV && !["sg-open", "sg-back", "sg-mode"].includes(a)) { toast("This view is read only."); return; }
+  if (typeof PV !== "undefined" && PV && !["sg-open", "sg-back", "sg-mode", "sg-pdf"].includes(a)) { toast("This view is read only."); return; }
   try {
+    if (a === "sg-pdf") { schReadCrit(); const s = SD && SD.id === id ? SD : schOf(id); if (s) { el.disabled = true; await schPdf(s); el.disabled = false; } return; }
     if (a === "sg-open") { S.schedId = id; S.schedNew = false; SD = null; location.hash = "schedule"; render(); window.scrollTo(0, 0); }
     else if (a === "sg-back") { if (SD_DIRTY && !confirm("Leave without saving your changes?")) return; S.schedNew = false; SD = null; location.hash = "schedules"; render(); }
     else if (a === "sg-mode") { if (IS("client")) S.schedModeC = el.dataset.m; else S.schedMode = el.dataset.m; schReadCrit(); render(); }
