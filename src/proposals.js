@@ -79,7 +79,8 @@ function designDoc(p) {
       <p class="pd-intro">${esc(c.intro)}</p>
       <table class="pd-scope"><thead><tr><th>NO.</th><th>ITEM</th><th>SCOPE</th></tr></thead><tbody>
         ${(c.items || []).map((it, i) => `<tr><td class="c">${ROMAN[i] || i + 1}</td><td><b>${esc(it.item)}</b></td><td>${(it.scopes || []).map(s => esc(s)).join("<br>")}</td></tr>`).join("")}
-        <tr class="pd-total"><td colspan="2">Total Contract Cost:</td><td>${php(p.total)}</td></tr></tbody></table>
+        ${(() => { const g = c.gross != null ? +c.gross : +p.total, d = discOf(g, c.discount); return d ? `<tr class="pd-sub"><td colspan="2">Total Contract Cost:</td><td>${php(g)}</td></tr><tr class="pd-sub"><td colspan="2">${discLabel(c.discount)}</td><td>(${php(d)})</td></tr>
+        <tr class="pd-total"><td colspan="2">Discounted Total Contract Cost:</td><td>${php(p.total)}</td></tr>` : `<tr class="pd-total"><td colspan="2">Total Contract Cost:</td><td>${php(p.total)}</td></tr>`; })()}</tbody></table>
       ${c.vat_note ? `<p class="pd-vat">* Note: ${esc(c.vat_note)}</p>` : ""}
       <h3 class="pd-h">PROJECT FLOW</h3>
       <div class="pd-flow">${(c.flow || []).map(f => `<b>${esc(f.phase)}</b><ul>${(f.items || []).map(x => `<li>${esc(x)}</li>`).join("")}</ul>`).join("")}</div>
@@ -266,7 +267,7 @@ function drawProposalForm() {
   <div class="pp-items">${c.items.map((it, i) => `<div class="pp-item"><span class="pp-no">${ROMAN[i] || i + 1}</span><input data-pi="${i}" data-k="item" value="${esc(it.item)}" aria-label="Item" placeholder="Item">
     <textarea data-pi="${i}" data-k="scopes" rows="${Math.max(2, (it.scopes || []).length)}" aria-label="Scope, one per line" placeholder="Scope, one per line">${esc((it.scopes || []).join("\n"))}</textarea><span class="pp-move"><button type="button" class="btn sm" data-a="pp-mvitem" data-i="${i}" data-d="-1" aria-label="Move item up" ${i === 0 ? "disabled" : ""}>↑</button><button type="button" class="btn sm" data-a="pp-mvitem" data-i="${i}" data-d="1" aria-label="Move item down" ${i === c.items.length - 1 ? "disabled" : ""}>↓</button><button type="button" class="btn sm" data-a="pp-rmitem" data-i="${i}" aria-label="Remove item">✕</button></span></div>`).join("")}</div>
   <button type="button" class="btn sm" data-a="pp-additem" style="align-self:flex-start">Add item</button>
-  <div class="fg">${inp("pp-total", "Total contract cost (PHP)", p.total || "", "number", 'min="0" step="0.01"')}${inp("pp-vat", "Note under the total", c.vat_note)}</div>
+  <div class="fg">${inp("pp-total", "Total contract cost (PHP)", (c.gross != null ? c.gross : p.total) || "", "number", 'min="0" step="0.01"')}${discFields("pp", c.discount)}${inp("pp-vat", "Note under the total", c.vat_note)}</div>
   <div class="sec">Payment schedule</div>
   <div class="pp-pays">${c.payments.map((x, i) => `<div class="pp-pay"><input data-pp="${i}" data-k="label" value="${esc(x.label)}" aria-label="Payment"><input data-pp="${i}" data-k="pct" type="number" step="0.01" min="0" value="${x.pct}" aria-label="Percent"><span>%</span>
     <input data-pp="${i}" data-k="milestone" value="${esc(x.milestone)}" aria-label="Milestone"><b id="pp-amt-${i}"></b><button type="button" class="btn sm" data-a="pp-rmpay" data-i="${i}" aria-label="Remove payment">✕</button></div>`).join("")}</div>
@@ -291,6 +292,7 @@ function readProposalForm() {
   Object.assign(p, { title: g("pp-title").trim(), location: g("pp-loc").trim(), client_name: g("pp-client").trim(), client_email: g("pp-email").trim(), client_phone: g("pp-phone").trim(),
     proposal_no: g("pp-no").trim(), proposal_date: g("pp-date"), valid_days: +g("pp-valid") || 30, total: +g("pp-total") || 0, ballpark_id: g("pp-bp") || null });
   c.vat_note = g("pp-vat");
+  c.gross = p.total; c.discount = discRead("pp") || null; p.total = Math.round((c.gross - discOf(c.gross, c.discount)) * 100) / 100;
   document.querySelectorAll("[data-pi]").forEach(e => { const it = c.items[+e.dataset.pi]; if (!it) return; if (e.dataset.k === "item") it.item = e.value; else it.scopes = e.value.split("\n").map(s => s.trim()).filter(Boolean); });
   document.querySelectorAll("[data-pp]").forEach(e => { const x = c.payments[+e.dataset.pp]; if (!x) return; x[e.dataset.k] = e.dataset.k === "pct" ? (+e.value || 0) : e.value; });
   if (g("pp-intro") !== undefined) {
@@ -304,6 +306,7 @@ function readProposalForm() {
 function updatePropCalc() {
   readProposalForm(); const p = PDRAFT, c = p.content;
   c.payments.forEach((x, i) => { const e = document.getElementById("pp-amt-" + i); if (e) e.textContent = php(p.total * (+x.pct || 0) / 100); });
+  const dn = document.getElementById("pp-dnote"); if (dn) dn.textContent = discOf(c.gross, c.discount) ? `Discounted total ${php(p.total)}` : "";
   const s = c.payments.reduce((a, x) => a + (+x.pct || 0), 0), el = document.getElementById("pp-paysum");
   if (el) { el.textContent = `Payments total ${s}%` + (Math.abs(s - 100) > 0.001 ? " (should be 100%)" : ""); el.className = "small " + (Math.abs(s - 100) > 0.001 ? "neg" : "muted"); }
 }
@@ -454,5 +457,5 @@ document.addEventListener("click", async ev => {
     }
   } catch (e) { const m = friendly(e); const msg = document.getElementById("pub-msg"); if (msg) msg.innerHTML = `<div class="amsg bad">${esc(m)}</div>`; else toast(m); el.disabled = false; }
 });
-document.addEventListener("input", e => { if (e.target.closest && e.target.closest(".pp-pays, #pp-total")) updatePropCalc(); if (e.target.closest && e.target.closest("#pc-body, #pc-area, #pc-sets, #pp-total")) { readCalc(); drawCalcRows(); } });
-document.addEventListener("change", e => { if (e.target.id === "pc-min" || (e.target.dataset && e.target.dataset.pc !== undefined && e.target.dataset.k === "basis")) { readCalc(); const b = document.getElementById("pc-body"); if (b) b.innerHTML = ""; drawCalcRows(); } });
+document.addEventListener("input", e => { if (e.target.closest && e.target.closest(".pp-pays, #pp-total, #pp-disc")) updatePropCalc(); if (e.target.closest && e.target.closest("#pc-body, #pc-area, #pc-sets, #pp-total")) { readCalc(); drawCalcRows(); } });
+document.addEventListener("change", e => { if (e.target.id === "pp-dmode") updatePropCalc(); if (e.target.id === "cf-dmode" && typeof updateConstructionCalc === "function") updateConstructionCalc(); if (e.target.id === "pc-min" || (e.target.dataset && e.target.dataset.pc !== undefined && e.target.dataset.k === "basis")) { readCalc(); const b = document.getElementById("pc-body"); if (b) b.innerHTML = ""; drawCalcRows(); } });

@@ -17,7 +17,7 @@ function fromProject(r, f) {
     status: r.status, phase: r.phase || "", progress: r.progress || 0, phaseProgress: pp, phasesNA: r.phases_na || [], phaseWeights: r.phase_weights || null, phasePlan: r.phase_plan || null,
     onboardDate: r.onboard_date || "", startDate: r.start_date || "", mobilizationDate: r.mobilization_date || "", endDate: r.end_date || "",
     lat: r.lat, lng: r.lng, notes: r.notes || "",
-    designContract: dc, constructionContract: cc, contract: dc + cc, designCost: num(f.design_cost), estCost: num(f.direct_cost),
+    designContract: dc, constructionContract: cc, contract: dc + cc, designDiscount: num(f.design_discount), constructionDiscount: num(f.construction_discount), designCost: num(f.design_cost), estCost: num(f.direct_cost),
     contractType: f.contract_type || "lump_sum", feePct: num(f.pm_fee_pct), feeBilling: f.pm_fee_billing || "closeout" };
 }
 function toProject(d) {
@@ -30,6 +30,7 @@ function toFinance(d) {
   const design = num(d.designContract);
   const constr = d.constructionContract !== undefined && d.constructionContract !== "" ? num(d.constructionContract) : Math.max(0, num(d.contract) - design);
   const out = { design_contract: design, construction_contract: constr, design_cost: num(d.designCost), direct_cost: num(d.estCost) };
+  if (num(d.designDiscount) || num(d.constructionDiscount) || d.hadDiscount) { out.design_discount = num(d.designDiscount); out.construction_discount = num(d.constructionDiscount); }
   if (d.contractType === "cost_plus" || (d.contractType && d.contractType !== "lump_sum") || num(d.feePct)) { out.contract_type = d.contractType || "lump_sum"; out.pm_fee_pct = num(d.feePct); if (d.contractType === "cost_plus" && d.feeBilling) out.pm_fee_billing = d.feeBilling === "monthly" ? "monthly" : "closeout"; }
   else if (d.contractType === "lump_sum") { out.contract_type = "lump_sum"; out.pm_fee_pct = 0; }
   return out;
@@ -97,7 +98,9 @@ async function write(path, data, del) {
           if (pr.error && new RegExp(col).test(pr.error.message || "")) { delete prow[col]; missing.push(col === "phase_plan" ? "update-017" : "update-016"); pr = await sb.from("projects").upsert(prow); }
         if (pr.error) throw pr.error;
         if (missing.length) toast(`Saved, but your phase ${missing.includes("update-017") ? "list and items" : "weights"} need ${missing.join(" and ")}.sql in Supabase.`);
-        await q(sb.from("project_finance").upsert({ project_id: id, ...toFinance(data) }));
+        { const fin0 = toFinance(data); let fr = await sb.from("project_finance").upsert({ project_id: id, ...fin0 });
+          if (fr.error && /discount/.test(fr.error.message || "")) { delete fin0.design_discount; delete fin0.construction_discount; fr = await sb.from("project_finance").upsert({ project_id: id, ...fin0 }); if (!fr.error) setTimeout(() => toast("Saved without the discount. Run update-024.sql in Supabase to switch on discounts."), 600); }
+          if (fr.error) throw fr.error; }
       } else {
         await q(sb.from("projects").update({ phase: data.phase || "", progress: num(data.progress), phase_progress: data.phaseProgress || {}, phases_na: data.phasesNA || [] }).eq("id", id));
       }
@@ -465,7 +468,7 @@ function vHome() {
   if (!S.projects.length) return `<div class="empty">Your project isn't linked to this account yet. Please contact LDM Construction.</div>`;
   return `<div class="head"><div><h1>Welcome${ME.full_name ? ", " + esc(ME.full_name.split(" ")[0]) : ""}</h1><p class="sub">Your project with LDM Construction at a glance.</p></div></div>` + attentionBox() +
   S.projects.map(p => {
-    const d = derive(p), ap = applicable(p), sm = S.summary.find(x => x.project_id === p.id) || {}, contract = num(sm.contract), paid = num(sm.paid);
+    const d = derive(p), ap = applicable(p), sm = S.summary.find(x => x.project_id === p.id) || {}, contract = Math.max(0, num(sm.contract) - billDisc(p.id, "Design") - billDisc(p.id, "Construction")), paid = num(sm.paid);
     const pays = S.collections.filter(c => c.projectId === p.id).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
     const latest = S.reports.filter(r => r.project_id === p.id && r.status === "approved").sort((a, b) => b.week_start.localeCompare(a.week_start))[0];
     const mob = p.mobilizationDate && parseD(p.mobilizationDate) >= today();
@@ -487,8 +490,8 @@ function vHome() {
         </div>
         <div style="display:flex;flex-direction:column;gap:12px">
           ${(() => { const pays0 = S.collections.filter(c => c.projectId === p.id);
-            const parts = [["Design contract", num(sm.design_contract), pays0.filter(c => c.stage === "Design").reduce((a, c) => a + c.amount, 0)],
-                           ["Construction contract", num(sm.construction_contract), pays0.filter(c => c.stage !== "Design").reduce((a, c) => a + c.amount, 0)]];
+            const parts = [["Design contract", Math.max(0, num(sm.design_contract) - billDisc(p.id, "Design")), pays0.filter(c => c.stage === "Design").reduce((a, c) => a + c.amount, 0)],
+                           ["Construction contract", Math.max(0, num(sm.construction_contract) - billDisc(p.id, "Construction")), pays0.filter(c => c.stage !== "Design").reduce((a, c) => a + c.amount, 0)]];
             const LG = typeof ledgerFor === "function" ? ledgerFor(p.id) : null;
             if (LG) parts[1] = null;
             const cpCard = (LG ? [`<div class="ctr"><div class="ctr-h"><b>Construction · cost plus</b><span class="small muted">Direct cost + ${LG.feePct}% PM fee</span></div>

@@ -87,7 +87,7 @@ function workPackages(n, storeys, hasFence) {
 function buildTimeline(c) {
   const tl = { ...constructionTemplate().tl, ...(c.tl || {}) };
   const area = +tl.area || 0, storeys = +tl.storeys || 2, start = tl.design_start || ym(new Date());
-  const consTotal = sumCost(c.build), design = roleCost(c, "design"), asbuilt = roleCost(c, "asbuilt"), liaison = roleCost(c, "liaison");
+  const consGross = sumCost(c.build), consDisc = discOf(consGross, c.discount), consTotal = Math.round((consGross - consDisc) * 100) / 100, design = roleCost(c, "design"), asbuilt = roleCost(c, "asbuilt"), liaison = roleCost(c, "liaison");
   const lp = +tl.liaison_first_pct || 50, dp = +tl.dp_pct || 30;
   const D = Math.max(1, Math.min(12, +tl.design_months || designMonths(area))), mid = Math.round((D - 1) / 2), fin = monthAdd(start, D - 1);
   const designRows = [
@@ -112,7 +112,7 @@ function buildTimeline(c) {
     { m: postStart, act: "Application and processing of Occupancy Permit", amt: null },
     ...(asbuilt ? [{ m: postStart, act: "Payment — As-Built Plans (Printing, Sign & Seal, Occupancy Requirements)", amt: asbuilt }] : []),
     ...(liaison ? [{ m: monthAdd(postStart, 1), act: `Payment — Liaison Services balance (${100 - lp}% — Occupancy Permit processing)`, amt: r2(liaison * (100 - lp) / 100) }] : [])];
-  return { tl, area, storeys, consTotal, design, asbuilt, liaison, servicesTotal: sumCost(c.services), D, M, n, dp, lp, designRows, permitRows, consRows, consStart, consEnd: last.m, postRows,
+  return { tl, area, storeys, consTotal, consGross, consDisc, design, asbuilt, liaison, servicesTotal: sumCost(c.services), D, M, n, dp, lp, designRows, permitRows, consRows, consStart, consEnd: last.m, postRows,
     postEnd: postRows[postRows.length - 1].m, suggested: suggestMonths(area, storeys), suggestedD: designMonths(area), designEnd: fin };
 }
 
@@ -148,7 +148,8 @@ function constructionDoc(p, attached) {
   const ul = s => `<h3 class="cd-h">${s}</h3>`;
   const costTable = (rows, total, label, withRate) => `<table class="pd-scope cd-cost"><thead><tr><th>NO.</th><th>ITEM</th><th>SCOPE</th><th>QTY</th><th>UNIT</th>${withRate ? "<th>UNIT COST</th>" : ""}<th>COST</th></tr></thead><tbody>
     ${rows.map((it, i) => `<tr><td class="c">${ROMAN[i] || i + 1}</td><td><b>${esc(it.item)}</b></td><td>${(it.scopes || []).map(esc).join("<br>")}</td><td class="c">${esc(it.qty)}</td><td class="c">${esc(it.unit)}</td>${withRate ? `<td class="r">${(+it.rate || 0).toLocaleString("en-PH", { minimumFractionDigits: 2 })}</td>` : ""}<td class="r">${lineCost(it).toLocaleString("en-PH", { minimumFractionDigits: 2 })}</td></tr>`).join("")}
-    <tr class="pd-total"><td colspan="${withRate ? 6 : 5}">${label}</td><td class="r">${php(total)}</td></tr></tbody></table>`;
+    ${withRate && t.consDisc ? `<tr class="pd-sub"><td colspan="6">Estimated Construction Cost:</td><td class="r">${php(t.consGross)}</td></tr><tr class="pd-sub"><td colspan="6">${discLabel(c.discount)}</td><td class="r">(${php(t.consDisc)})</td></tr>` : ""}
+    <tr class="pd-total"><td colspan="${withRate ? 6 : 5}">${withRate && t.consDisc ? label.replace(/:$/, ", after discount:") : label}</td><td class="r">${php(total)}</td></tr></tbody></table>`;
   const accepted = ["accepted", "onboarded"].includes(p.status) && p.accepted_name;
   return `<article class="pdoc">
     <img class="pd-head" src="assets/letterhead.jpg" alt="LDM Construction, Engineers, Architects, Builders">
@@ -164,7 +165,7 @@ function constructionDoc(p, attached) {
       ${c.services_note ? `<p class="cd-note">${esc(c.services_note)}</p>` : ""}
       ${ul("TERMS & CONDITIONS")}<ul class="pd-terms cd-bul">${(c.terms || []).map(x => `<li>${esc(x)}</li>`).join("")}</ul>
       ${ul("GENERAL COST SUMMARY")}
-      <table class="cd-sum"><tbody><tr><td>TOTAL CONSTRUCTION COST:</td><td>${php(t.consTotal)}</td></tr><tr><td>TOTAL SERVICES COST:</td><td>${php(t.servicesTotal)}</td></tr>
+      <table class="cd-sum"><tbody>${t.consDisc ? `<tr><td>CONSTRUCTION COST:</td><td>${php(t.consGross)}</td></tr><tr><td>${discLabel(c.discount).toUpperCase()}:</td><td>(${php(t.consDisc)})</td></tr>` : ""}<tr><td>TOTAL CONSTRUCTION COST:</td><td>${php(t.consTotal)}</td></tr><tr><td>TOTAL SERVICES COST:</td><td>${php(t.servicesTotal)}</td></tr>
         <tr class="g"><td>GRAND TOTAL (Construction + Services):</td><td>${php(t.consTotal + t.servicesTotal)}</td></tr></tbody></table>
       ${ul("COST SCHEDULE")}
       ${ul("A. DESIGN PHASE")}${attached && !t.design ? `<p>Design: see the Design Cost Proposal for the design fee and its payment schedule.</p>` : `<p>Design Period: <b>${monthName(t.designRows[0].m)}${t.D > 1 ? " – " + monthName(t.designEnd) : ""} (${t.D} Month${t.D > 1 ? "s" : ""})</b></p><p>Design Cost${t.asbuilt ? " (excluding As-Builts)" : ""}: <b>${php(t.design)}</b></p>
@@ -222,6 +223,7 @@ function drawConstructionForm() {
   <div class="sec">Estimated construction cost</div>
   <div class="cf-head"><span></span><span>Item</span><span>Scope</span><span>Qty</span><span>Unit</span><span>Unit cost</span><span>Cost</span><span></span></div>
   <div>${costRows(c.build, "cb", false)}</div><div class="row"><button type="button" class="btn sm" data-a="cf-add" data-list="cb">Add item</button><span class="small" id="cf-cbtot"></span></div>
+  <div class="fg">${discFields("cf", c.discount, "Discount on the construction cost, optional")}</div>
   <div class="sec">Estimated services cost</div>
   <div class="cf-head svc"><span></span><span>Item</span><span>Scope</span><span>Qty</span><span>Unit</span><span>Cost</span><span>In the schedule as</span><span></span></div>
   <div>${costRows(c.services, "cs", true)}</div><div class="row"><button type="button" class="btn sm" data-a="cf-add" data-list="cs">Add item</button><span class="small" id="cf-cstot"></span></div>
@@ -251,6 +253,7 @@ function readConstructionForm() {
   [["cb", "build"], ["cs", "services"]].forEach(([key, list]) => document.querySelectorAll(`[data-${key}]`).forEach(e => { const it = c[list][+e.dataset[key]]; if (!it) return; const k = e.dataset.k;
     it[k] = k === "scopes" ? e.value.split("\n").map(s => s.trim()).filter(Boolean) : (k === "qty" || k === "rate") ? (+e.value || 0) : e.value; }));
   c.services_note = g("cp-snote");
+  { const d = discRead("cf"); if (d !== undefined) c.discount = d; }
   Object.assign(c.tl, { area: +g("tl-area") || 0, storeys: +g("tl-storeys") || 2, design_start: g("tl-start") || ym(new Date()), months: +g("tl-months") || 0, design_months: +g("tl-dmonths") || 0, dp_pct: +g("tl-dp") || 0, liaison_first_pct: +g("tl-lp") || 0, pb_pcts: g("tl-pbs") });
   if (g("cp-bar") !== undefined) { c.title_bar = g("cp-bar"); c.intro = g("cp-intro"); c.terms = g("cp-terms").split("\n").map(s => s.trim()).filter(Boolean); c.closing = g("cp-closing"); c.signatory = g("cp-sign"); }
   const t = buildTimeline(c); p.total = r2(t.consTotal + t.servicesTotal);
@@ -260,7 +263,7 @@ function updateConstructionCalc() {
   readConstructionForm(); const c = PDRAFT.content, t = buildTimeline(c);
   c.build.forEach((it, i) => { const e = document.getElementById(`cf-cb-${i}`); if (e) e.textContent = php(lineCost(it)); });
   const s1 = document.getElementById("cf-cbtot"), s2 = document.getElementById("cf-cstot");
-  if (s1) s1.textContent = "Construction total " + php(t.consTotal); if (s2) s2.textContent = "Services total " + php(t.servicesTotal);
+  if (s1) s1.textContent = "Construction total " + php(t.consGross) + (t.consDisc ? ` · less discount ${php(t.consDisc)} = ${php(t.consTotal)}` : ""); if (s2) s2.textContent = "Services total " + php(t.servicesTotal);
   const own = String(c.tl.pb_pcts || "").split(/[,\s]+/).filter(Boolean), pbSum = t.consRows.reduce((a, r) => a + (r.pct || 0), 0);
   box.innerHTML = `<div><span>Design</span><b>${t.D} month${t.D > 1 ? "s" : ""}</b><span>${monthName(t.designRows[0].m)} to ${monthName(t.designEnd)}${+c.tl.design_months ? ` (suggested ${t.suggestedD})` : ` (suggested for ${t.area} sqm)`}</span></div>
     <div><span>Construction</span><b>${t.M} months</b><span>${monthName(t.consStart)} to ${monthName(t.consEnd)}${+c.tl.months ? ` (suggested ${t.suggested})` : " (suggested for " + t.area + " sqm, " + t.storeys + " storey" + (t.storeys > 1 ? "s" : "") + ")"}</span></div>
@@ -295,7 +298,7 @@ document.addEventListener("click", async ev => {
     }
   } catch (e) { toast(friendly(e)); el.disabled = false; }
 });
-document.addEventListener("input", e => { if (e.target.closest && e.target.closest("[data-cb], [data-cs], #tl-area, #tl-storeys, #tl-start, #tl-months, #tl-dmonths, #tl-dp, #tl-lp, #tl-pbs")) updateConstructionCalc(); });
+document.addEventListener("input", e => { if (e.target.closest && e.target.closest("#cf-disc, [data-cb], [data-cs], #tl-area, #tl-storeys, #tl-start, #tl-months, #tl-dmonths, #tl-dp, #tl-lp, #tl-pbs")) updateConstructionCalc(); });
 let lastArea = null;
 document.addEventListener("focusin", e => { if (e.target.id === "tl-area") lastArea = +e.target.value; });
 document.addEventListener("change", e => {

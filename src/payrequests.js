@@ -72,7 +72,8 @@ function requestForm(m, pid, mode) {
     <label class="f" for="mr-stage">For<select id="mr-stage"><option ${m.stage === "Design" ? "selected" : ""}>Design</option><option ${m.stage === "Construction" ? "selected" : ""}>Construction</option></select></label>
     <label class="f" for="mr-label">Payment<input id="mr-label" value="${esc(m.label)}" placeholder="e.g. Additional works, Change order 1" required></label>
     <label class="f wide" for="mr-ms">Description<input id="mr-ms" value="${esc(m.milestone || "")}" placeholder="What the payment is for"></label>
-    <label class="f" for="mr-amt-base">Amount, before VAT (₱)<input id="mr-amt-base" type="number" min="0" step="0.01" value="${m.amount === "" ? "" : +m.amount || 0}" required></label>
+    <label class="f" for="mr-amt-base">Amount, before VAT (₱)<input id="mr-amt-base" type="number" min="0" step="0.01" value="${m.amount === "" ? "" : (+m.amount || 0) + (+m.discount || 0)}" required></label>
+    ${discFields("mr", +m.discount ? { mode: "amt", value: +m.discount } : null)}
     ${taxFields("mr", !!m.vat, !!m.wht, false)}
     ${showDue ? `<label class="f" for="mr-due">Due date<input id="mr-due" type="date" value="${esc(m.due_date || ymd(due))}" required></label>
     <label class="f wide" for="mr-note">Note to client (optional)<textarea id="mr-note" rows="2" placeholder="e.g. Initial design and 3D perspectives submitted Nov 24. Please settle via EastWest Bank.">${esc(m.request_note || "")}</textarea></label>` : ""}
@@ -109,7 +110,7 @@ function vClientBilling() {
 
 /* ---------- downloadable payment request document ---------- */
 function reqContract(p, stage) {
-  if (IS("owner")) { const f = fin(p); return stage === "Design" ? f.designC : f.constrC; }
+  if (IS("owner")) { const f = fin(p); return (stage === "Design" ? f.designC : f.constrC) + billDisc(p.id, stage); } // before discounts on requests and billings; those are listed on their own line
   const sm = (S.summary || []).find(x => x.project_id === p.id) || {}; return +(stage === "Design" ? sm.design_contract : sm.construction_contract) || 0;
 }
 function reqBank(p) {
@@ -135,8 +136,8 @@ function vPayReq() {
       <div><span>Location</span><b>${esc(p.location || "—")}</b></div><div><span>Due date</span><b class="${over ? "neg" : ""}">${m.due_date ? fmtD(m.due_date) : "Upon receipt"}</b></div>
     </div>
     <section><h3>Details</h3><table class="btable"><thead><tr><th>Description</th><th>Contract</th><th class="num">Amount</th></tr></thead><tbody>
-      <tr><td><b>${esc(m.label)}</b>${m.milestone ? `<div>${esc(m.milestone)}</div>` : ""}${+m.percent ? `<div class="small">${+m.percent}% of the ${m.stage === "Design" ? "design" : "construction"} contract</div>` : ""}</td><td>${m.stage === "Design" ? "Design" : "Construction"}</td><td class="num">${peso(m.amount)}</td></tr>
-    </tbody><tfoot>${m.vat || m.wht ? (() => { const t = taxOf(+m.amount, m.vat, m.wht);
+      <tr><td><b>${esc(m.label)}</b>${m.milestone ? `<div>${esc(m.milestone)}</div>` : ""}${+m.percent ? `<div class="small">${+m.percent}% of the ${m.stage === "Design" ? "design" : "construction"} contract</div>` : ""}</td><td>${m.stage === "Design" ? "Design" : "Construction"}</td><td class="num">${peso((+m.amount || 0) + (+m.discount || 0))}</td></tr>
+    </tbody><tfoot>${+m.discount ? `<tr><td colspan="2">Less: Discount</td><td class="num">(${peso(m.discount)})</td></tr>${m.vat || m.wht ? `<tr><td colspan="2">Amount after discount</td><td class="num">${peso(m.amount)}</td></tr>` : ""}` : ""}${m.vat || m.wht ? (() => { const t = taxOf(+m.amount, m.vat, m.wht);
       return `${m.vat ? `<tr><td colspan="2">Add 12% VAT</td><td class="num">${peso(t.vat)}</td></tr>` : ""}${m.wht ? `<tr><td colspan="2">Less 2% withholding tax (WTH)</td><td class="num">(${peso(t.wht)})</td></tr>` : ""}`; })() : ""}
       <tr><td colspan="2"><b>${reqPays(m).length ? "Total amount" : "Amount due"}</b></td><td class="num"><b>${peso(reqDue(m))}</b></td></tr>
       ${reqPays(m).length ? `${reqPays(m).slice().sort((a, b) => (a.date || "").localeCompare(b.date || "")).map(c => `<tr><td colspan="2">Less payment received ${fmtD(c.date)}${c.reference ? ` (${esc(c.reference)})` : ""}</td><td class="num">(${peso(colCash(c))})</td></tr>`).join("")}
@@ -145,8 +146,9 @@ function vPayReq() {
     ${contract ? `<section><h3>${m.stage === "Design" ? "Design" : "Construction"} contract summary</h3><table class="bsum"><tbody>
       <tr><td>Contract amount</td><td class="num">${peso(contract)}</td></tr>
       <tr><td>Payments received before this request</td><td class="num">${peso(paidBefore)}</td></tr>
+      ${(() => { const dAll = billDisc(m.project_id, m.stage); return dAll ? `<tr><td>Discounts given</td><td class="num">(${peso(dAll)})</td></tr>` : ""; })()}
       <tr><td>This request</td><td class="num">${peso(m.amount)}</td></tr>
-      <tr class="due"><td>Remaining balance after this payment</td><td class="num">${peso(Math.max(0, contract - paidBefore - +m.amount))}</td></tr></tbody></table></section>` : ""}
+      <tr class="due"><td>Remaining balance after this payment</td><td class="num">${peso(Math.max(0, contract - billDisc(m.project_id, m.stage) - paidBefore - +m.amount))}</td></tr></tbody></table></section>` : ""}
     ${m.request_note ? `<section><h3>Note</h3><p class="pre">${esc(m.request_note)}</p></section>` : ""}
     <section><h3>Payment details</h3><dl class="pd-bank preq-bank"><dt>Bank name</dt><dd>: ${esc(bank.name)}</dd><dt>Account name</dt><dd>: ${esc(bank.account_name)}</dd><dt>Account no.</dt><dd>: ${esc(bank.account_no)}</dd></dl>
       <p class="small" style="margin:8px 0 0">Please send the deposit slip or transfer confirmation to LDM after payment so we can issue your receipt.</p></section>
@@ -168,10 +170,12 @@ document.addEventListener("click", async ev => {
     else if (a === "mr-save") {
       const f = document.getElementById("mrf"); if (!f.reportValidity()) return;
       const g = x => (document.getElementById(x) || {}).value;
-      const mode = el.dataset.mode || "new", old = id ? S.milestones.find(m => m.id === id) || {} : {}, amount = +g("mr-amt-base") || 0;
+      const mode = el.dataset.mode || "new", old = id ? S.milestones.find(m => m.id === id) || {} : {}, gross = +g("mr-amt-base") || 0;
+      const discount = discOf(gross, discRead("mr")), amount = Math.round((gross - discount) * 100) / 100; // amount is after discount; VAT and WTH follow it
       const fields = { stage: g("mr-stage"), label: g("mr-label").trim(), milestone: (g("mr-ms") || "").trim(), amount,
         vat: document.getElementById("mr-vat").checked, wht: document.getElementById("mr-wht").checked };
-      if (id && Math.abs(amount - (+old.amount || 0)) > 0.005) fields.percent = 0; // a changed amount is no longer "x% of the contract"
+      if (discount || +old.discount) fields.discount = discount;
+      if (id && Math.abs(gross - (+old.amount || 0) - (+old.discount || 0)) > 0.005) fields.percent = 0; // a changed amount is no longer "x% of the contract"
       if (document.getElementById("mr-due")) Object.assign(fields, { due_date: g("mr-due") || null, request_note: (g("mr-note") || "").trim() });
       if (mode !== "edit") Object.assign(fields, { status: "requested", requested_at: new Date().toISOString() });
       el.disabled = true;
@@ -182,6 +186,7 @@ document.addEventListener("click", async ev => {
       if (r.error && /'?(vat|wht)'?/.test(r.error.message || "") && /column/.test(r.error.message || "")) { // update-018 not run yet
         const lost = fields.vat || fields.wht; delete fields.vat; delete fields.wht; r = await run();
         if (!r.error && lost) setTimeout(() => toast("Sent without VAT/WTH. Run update-018.sql in Supabase to add them."), 600); }
+      if (r.error && /discount/.test(r.error.message || "")) throw new Error("Run update-024.sql in Supabase first to switch on discounts.");
       if (r.error) throw r.error;
       closeModal(); await loadAll(); render(); toast(mode === "edit" ? (old.status === "requested" ? "Saved. The client sees the updated request." : "Saved") : "Request sent. The client can now see it on their account.");
     }

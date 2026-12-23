@@ -106,8 +106,9 @@ function journeyTracker(p) {
     return `<li class="${st}"><span class="jdot">${st === "done" ? "✓" : i + 1}</span><b>${esc(s.name)}</b><span class="small">${st === "done" ? "Completed" : st === "cur" ? `In progress · ${s.pct}%` : "Upcoming"}</span></li>`; }).join("")}</ol>`;
 }
 function fin(p) {
-  const contract = +p.contract || 0, est = +p.estCost || 0, actual = stageCost(p.id, "Construction"), designActual = stageCost(p.id, "Design"), collected = colOf(p.id) || +p.collected || 0, collectedD = colOf(p.id, "Design"), collectedC = colOf(p.id, "Construction");
-  const designC = +p.designContract || 0, constrC = p.constructionContract != null && p.constructionContract !== "" ? +p.constructionContract || 0 : Math.max(0, contract - designC);
+  const bdD = billDisc(p.id, "Design"), bdC = p.contractType === "cost_plus" ? 0 : billDisc(p.id, "Construction");
+  const contract = Math.max(0, (+p.contract || 0) - bdD - bdC), est = +p.estCost || 0, actual = stageCost(p.id, "Construction"), designActual = stageCost(p.id, "Design"), collected = colOf(p.id) || +p.collected || 0, collectedD = colOf(p.id, "Design"), collectedC = colOf(p.id, "Construction");
+  const designC = Math.max(0, (+p.designContract || 0) - bdD), constrC = p.constructionContract != null && p.constructionContract !== "" ? Math.max(0, (+p.constructionContract || 0) - bdC) : Math.max(0, contract - designC);
   const designBudget = +p.designCost || 0, designBasis = designBudget || designActual;
   // direct cost = every cost logged on the project; the typed in figures are only budgets
   const designProfit = designC - designActual, constrProfit = constrC - actual;
@@ -586,10 +587,11 @@ function taxFields(pre, vat, wht, cashEditable) {
 }
 function taxRefresh(pre, amtId) {
   const a = document.getElementById(amtId); if (!a) return;
-  const vat = document.getElementById(pre + "-vat").checked, wht = document.getElementById(pre + "-wht").checked, t = taxOf(+a.value || 0, vat, wht);
+  const gross = +a.value || 0, dsc = discOf(gross, discRead(pre)), vat = document.getElementById(pre + "-vat").checked, wht = document.getElementById(pre + "-wht").checked, t = taxOf(gross - dsc, vat, wht);
+  const dn = document.getElementById(pre + "-dnote"); if (dn) dn.textContent = dsc ? `${peso(gross)} less ${peso(dsc)} = ${peso(gross - dsc)} before taxes` : "";
   const out = document.getElementById(pre + "-tx"), cash = document.getElementById(pre + "-cash");
   if (cash && document.activeElement !== cash) cash.value = t.base ? t.net.toFixed(2) : "";
-  if (out) out.innerHTML = vat || wht ? `${peso(t.base)}${vat ? ` + VAT ${peso(t.vat)}` : ""}${wht ? ` − WTH ${peso(t.wht)}` : ""} = <b>${peso(t.net)}</b> ${pre === "mr" ? "due from the client" : "received"}${wht ? `<br><span class="muted">The client withholds ${peso(t.wht)} and should give you BIR Form 2307 for it.</span>` : ""}` : `<span class="muted">No VAT or WTH. ${pre === "mr" ? "The client pays" : "Cash received"} ${peso(t.base)}.</span>`;
+  if (out) out.innerHTML = dsc && !vat && !wht ? `Amount due from the client: <b>${peso(t.net)}</b>` : vat || wht ? `${peso(t.base)}${vat ? ` + VAT ${peso(t.vat)}` : ""}${wht ? ` − WTH ${peso(t.wht)}` : ""} = <b>${peso(t.net)}</b> ${pre === "mr" ? "due from the client" : "received"}${wht ? `<br><span class="muted">The client withholds ${peso(t.wht)} and should give you BIR Form 2307 for it.</span>` : ""}` : `<span class="muted">No VAT or WTH. ${pre === "mr" ? "The client pays" : "Cash received"} ${peso(t.base)}.</span>`;
 }
 document.addEventListener("input", e => { const t = e.target, box = t.closest && t.closest("#modal") && document.querySelector("#modal [data-tax]"); if (!box) return;
   const pre = box.dataset.tax, amtId = pre === "mr" ? "mr-amt-base" : "k-amt";
@@ -597,7 +599,7 @@ document.addEventListener("input", e => { const t = e.target, box = t.closest &&
     const vat = document.getElementById(pre + "-vat").checked, wht = document.getElementById(pre + "-wht").checked;
     document.getElementById(amtId).value = r2((+t.value || 0) / (1 + (vat ? VAT_RATE : 0) - (wht ? WHT_RATE : 0))).toFixed(2); }
   taxRefresh(pre, amtId); });
-document.addEventListener("change", e => { const t = e.target; if (t.id && /^(mr|k)-(vat|wht)$/.test(t.id)) { const pre = t.id.split("-")[0]; taxRefresh(pre, pre === "mr" ? "mr-amt-base" : "k-amt"); } });
+document.addEventListener("change", e => { const t = e.target; if (t.id && /^(mr|k)-(vat|wht|dmode)$/.test(t.id)) { const pre = t.id.split("-")[0]; taxRefresh(pre, pre === "mr" ? "mr-amt-base" : "k-amt"); } });
 
 function collectionForm(c) {
   c = c || { date: ymd(new Date()), type: "Downpayment", stage: "Construction", projectId: (S.projects.find(p => p.status !== "Proposal") || {}).id || "" };
@@ -694,6 +696,18 @@ function vProfit() {
     return design + constr + total; })()}`;
 }
 
+/* ---------- discounts (update-024): an amount or a percentage, shown to the client only when given ---------- */
+function discOf(gross, d) { if (!d || !(+d.value > 0)) return 0; const v = +d.value; return Math.round(Math.min(+gross || 0, d.mode === "pct" ? (+gross || 0) * v / 100 : v) * 100) / 100; }
+function discLabel(d) { return d && d.mode === "pct" ? `Less: Discount (${+d.value}%)` : "Less: Discount"; }
+function discFields(pre, d, label) { return `<label class="f" for="${pre}-disc">${label || "Discount, optional"}<span class="row" style="gap:6px;flex-wrap:nowrap"><input id="${pre}-disc" type="number" min="0" step="0.01" value="${d && +d.value > 0 ? +d.value : ""}" placeholder="0" style="flex:1;min-width:0"><select id="${pre}-dmode" aria-label="Discount in pesos or percent" style="width:auto"><option value="amt" ${!d || d.mode !== "pct" ? "selected" : ""}>₱</option><option value="pct" ${d && d.mode === "pct" ? "selected" : ""}>%</option></select></span><span class="small muted" id="${pre}-dnote"></span></label>`; }
+function discRead(pre) { const e = document.getElementById(pre + "-disc"); if (!e) return undefined; const v = +e.value || 0; return v > 0 ? { mode: (document.getElementById(pre + "-dmode") || {}).value === "pct" ? "pct" : "amt", value: v } : null; }
+// Discounts given on payment requests and progress billings come off that contract's balance.
+function billDisc(pid, stage) {
+  const ms = (S.milestones || []).filter(m => m.project_id === pid && m.status !== "scheduled" && (m.stage === "Design") === (stage === "Design")).reduce((a, m) => a + (+m.discount || 0), 0);
+  const bs = (S.billings || []).filter(b => b.project_id === pid && b.status !== "draft" && (b.basis === "Design") === (stage === "Design")).reduce((a, b) => a + (+b.discount || 0), 0);
+  return Math.round((ms + bs) * 100) / 100;
+}
+
 /* ---------- e-signature helpers (see esign.js) ---------- */
 var BILL_PAD = null, PUB_PAD = null;
 function safeSig(u) { return typeof u === "string" && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(u) ? u : ""; }
@@ -724,8 +738,10 @@ function projectForm(p) {
     ${(() => { const f0 = fin(p), cp = p.contractType === "cost_plus"; return `<label class="f" for="f-ctype">Construction contract type<select id="f-ctype" name="contractType"><option value="lump_sum" ${cp ? "" : "selected"}>Lump sum (fixed contract price)</option><option value="cost_plus" ${cp ? "selected" : ""}>Cost plus (direct cost + PM fee)</option></select></label>
     <label class="f cp-only" for="f-fee" ${cp ? "" : "hidden"}>Project management fee (% of direct cost)<input id="f-fee" name="feePct" type="number" min="0" max="100" step="0.01" value="${p.feePct || ""}" placeholder="e.g. 10"></label>
     <label class="f cp-only" for="f-feebill" ${cp ? "" : "hidden"}>PM fee billing<select id="f-feebill" name="feeBilling"><option value="closeout" ${p.feeBilling === "monthly" ? "" : "selected"}>At project close out</option><option value="monthly" ${p.feeBilling === "monthly" ? "selected" : ""}>Monthly, with the month's costs</option></select></label>
-    <label class="f" for="f-dcon">Design contract cost (₱)<input id="f-dcon" name="designContract" type="number" min="0" step="0.01" value="${f0.designC || ""}"></label>
-    <label class="f ls-only" for="f-ccon" ${cp ? "hidden" : ""}>Construction contract cost (₱)<input id="f-ccon" name="constructionContract" type="number" min="0" step="0.01" value="${cp ? "" : f0.constrC || ""}"></label>
+    <label class="f" for="f-dcon">Design contract cost (₱)<input id="f-dcon" name="designContract" type="number" min="0" step="0.01" value="${(+p.designContract || 0) + (+p.designDiscount || 0) || ""}"></label>
+    <label class="f" for="f-ddisc">Design discount, optional (₱)<input id="f-ddisc" name="designDiscount" type="number" min="0" step="0.01" value="${+p.designDiscount || ""}" placeholder="0"></label>
+    <label class="f ls-only" for="f-ccon" ${cp ? "hidden" : ""}>Construction contract cost (₱)<input id="f-ccon" name="constructionContract" type="number" min="0" step="0.01" value="${cp ? "" : (+p.constructionContract || 0) + (+p.constructionDiscount || 0) || ""}"></label>
+    <label class="f ls-only" for="f-cdisc" ${cp ? "hidden" : ""}>Construction discount, optional (₱)<input id="f-cdisc" name="constructionDiscount" type="number" min="0" step="0.01" value="${cp ? "" : +p.constructionDiscount || ""}" placeholder="0"></label>
     <p class="small muted cp-only wide" ${cp ? "" : "hidden"} style="margin:0">Cost plus: the client pays every construction cost you log, plus the PM fee. Enter the estimated direct cost below as the client's budget; the construction contract is computed as budget + fee. Clients see every construction cost under <b>Project Costs</b>.</p>`; })()}
     <label class="f" for="f-dcost">Design budget, optional (₱)<input id="f-dcost" name="designCost" type="number" min="0" step="0.01" value="${p.designCost || ""}" placeholder="${p.id && stageCost(p.id, "Design") ? "Actual so far " + peso(stageCost(p.id, "Design")) : ""}"></label>
     <label class="f" for="f-est">Construction budget, estimated direct cost (₱)<input id="f-est" name="estCost" type="number" min="0" step="0.01" value="${p.estCost || ""}"></label>
@@ -742,8 +758,9 @@ function projectForm(p) {
 }
 function updateCalc() {
   const box = document.getElementById("f-calc"); if (!box) return;
-  const dc = +document.getElementById("f-dcon").value || 0, cc = +document.getElementById("f-ccon").value || 0, c = dc + cc, e = +document.getElementById("f-est").value || 0, db = +document.getElementById("f-dcost").value || 0, pr = c - e - db;
-  box.innerHTML = `<div><span>Total contract cost</span><b>${peso(c)}</b><span>Design ${pesoS(dc)} · Construction ${pesoS(cc)}</span></div><div><span>Budget</span><b>${peso(e + db)}</b><span>direct cost = whatever you log</span></div><div><span>Profit if on budget</span>${c && e ? `<b class="${pr < 0 ? "neg" : "pos"}">${peso(pr)}</b><span>${Math.round(pr / c * 100)}% of contract</span>` : `<b class="muted">–</b><span>shows once contract and budget are entered</span>`}</div>`;
+  const dd = +(document.getElementById("f-ddisc") || {}).value || 0, cdd = +(document.getElementById("f-cdisc") || {}).value || 0;
+  const dc = Math.max(0, (+document.getElementById("f-dcon").value || 0) - dd), cc = Math.max(0, (+document.getElementById("f-ccon").value || 0) - (document.getElementById("f-cdisc") && !document.getElementById("f-cdisc").closest("[hidden]") ? cdd : 0)), c = dc + cc, e = +document.getElementById("f-est").value || 0, db = +document.getElementById("f-dcost").value || 0, pr = c - e - db;
+  box.innerHTML = `<div><span>Total contract cost${dd || cdd ? ", after discount" : ""}</span><b>${peso(c)}</b><span>Design ${pesoS(dc)} · Construction ${pesoS(cc)}</span></div><div><span>Budget</span><b>${peso(e + db)}</b><span>direct cost = whatever you log</span></div><div><span>Profit if on budget</span>${c && e ? `<b class="${pr < 0 ? "neg" : "pos"}">${peso(pr)}</b><span>${Math.round(pr / c * 100)}% of contract</span>` : `<b class="muted">–</b><span>shows once contract and budget are entered</span>`}</div>`;
 }
 
 function receiptFields(c, pre) {
@@ -792,8 +809,12 @@ document.addEventListener("click", async ev => {
   else if (a === "cost-tab") { S.costTab = el.dataset.t; render(); }
   else if (a === "save-project") {
     const f = document.getElementById("pf"); if (!f.reportValidity()) return;
-    const d = formData("pf"); ["designContract", "constructionContract", "designCost", "estCost", "feePct"].forEach(k => d[k] = d[k] === "" || d[k] === undefined ? 0 : +d[k]);
-    if (d.contractType === "cost_plus") d.constructionContract = Math.round(d.estCost * (1 + d.feePct / 100) * 100) / 100; else d.feePct = 0;
+    const d = formData("pf"); ["designContract", "constructionContract", "designCost", "estCost", "feePct", "designDiscount", "constructionDiscount"].forEach(k => d[k] = d[k] === "" || d[k] === undefined ? 0 : +d[k]);
+    { const prev0 = S.projects.find(p => p.id === id) || {}; d.hadDiscount = !!(+prev0.designDiscount || +prev0.constructionDiscount); }
+    // the typed contract is before discount; what is stored (and billed, collected and counted as profit) is after discount
+    d.designDiscount = Math.min(Math.max(0, d.designDiscount), d.designContract); d.designContract = Math.round((d.designContract - d.designDiscount) * 100) / 100;
+    if (d.contractType === "cost_plus") { d.constructionContract = Math.round(d.estCost * (1 + d.feePct / 100) * 100) / 100; d.constructionDiscount = 0; }
+    else { d.feePct = 0; d.constructionDiscount = Math.min(Math.max(0, d.constructionDiscount), d.constructionContract); d.constructionContract = Math.round((d.constructionContract - d.constructionDiscount) * 100) / 100; }
     d.contract = d.designContract + d.constructionContract;
     readPhForm(); const out = pfOut();
     const pp = out.pp, na = out.na;
@@ -830,7 +851,7 @@ document.addEventListener("input", e => { const t = e.target;
   if (t.dataset.fn) document.getElementById("fp-" + t.dataset.fn).value = t.value;
   if (t.dataset.fa) t.closest(".r").classList.toggle("na", !t.checked);
   if (t.id === "c-stage") { const cats = t.value === "Design" ? DESIGN_CATS : CATS; document.getElementById("c-cat").innerHTML = cats.map(x => `<option>${esc(x)}</option>`).join(""); document.getElementById("c-desc").placeholder = t.value === "Design" ? "e.g. architect fee, soil test, blueprint printing" : "e.g. 200 bags cement, week 3 payroll"; }
-  if (t.id === "f-dcost" || t.id === "f-dcon" || t.id === "f-ccon" || t.id === "f-est") updateCalc();
+  if (t.id === "f-dcost" || t.id === "f-dcon" || t.id === "f-ccon" || t.id === "f-est" || t.id === "f-ddisc" || t.id === "f-cdisc") updateCalc();
 });
 document.addEventListener("change", async e => {
   const t = e.target;

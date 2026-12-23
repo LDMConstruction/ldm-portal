@@ -17,7 +17,8 @@ function billCalc(b) {
   const net = r2(gross - recoup - retention);
   const prev = previousBilling(b);
   const prevNet = prev ? +prev.net_to_date || 0 : 0;
-  return { acc, gross, recoup, retention, net, prevNet, due: r2(net - prevNet), weight: items.reduce((a, it) => a + (+it.w || 0), 0) };
+  const dueGross = r2(net - prevNet), disc = b.discSpec !== undefined ? discOf(dueGross, b.discSpec) : Math.min(Math.max(0, dueGross), +b.discount || 0); // a discount on this billing only
+  return { acc, gross, recoup, retention, net, prevNet, dueGross, disc, due: r2(dueGross - disc), weight: items.reduce((a, it) => a + (+it.w || 0), 0) };
 }
 function previousBilling(b) {
   return S.billings.filter(x => x.project_id === b.project_id && x.basis === b.basis && x.id !== b.id && x.billing_no < b.billing_no && x.status !== "draft")
@@ -52,7 +53,7 @@ function vBill() {
   const b = S.billings.find(x => x.id === S.viewBilling);
   if (!b) return `<div class="empty">This billing isn't available. <a href="#billing">Back to billing</a></div>`;
   const p = S.projects.find(x => x.id === b.project_id) || {};
-  const c = b.status === "draft" ? billCalc(b) : { gross: +b.gross_to_date, net: +b.net_to_date, prevNet: +b.previous_net, due: +b.amount_due, recoup: r2(b.gross_to_date * b.dp_percent / 100), retention: r2(b.gross_to_date * b.retention_percent / 100), acc: b.contract_amount ? b.gross_to_date / b.contract_amount : 0 };
+  const c = b.status === "draft" ? billCalc(b) : { gross: +b.gross_to_date, net: +b.net_to_date, prevNet: +b.previous_net, due: +b.amount_due, disc: +b.discount || 0, dueGross: r2(+b.amount_due + (+b.discount || 0)), recoup: r2(b.gross_to_date * b.dp_percent / 100), retention: r2(b.gross_to_date * b.retention_percent / 100), acc: b.contract_amount ? b.gross_to_date / b.contract_amount : 0 };
   const owner = IS("owner");
   const paid = S.collections.filter(k => k.projectId === b.project_id && (k.reference || "").includes(`PB ${b.billing_no}`)).reduce((a, k) => a + k.amount, 0);
   const pct = v => (Math.round(v * 100) / 100).toFixed(2) + "%";
@@ -84,6 +85,7 @@ function vBill() {
       ${+b.retention_percent ? `<tr><td>Less retention (${b.retention_percent}%)</td><td class="num">(${peso(c.retention)})</td></tr>` : ""}
       <tr><td>Net amount to date</td><td class="num">${peso(c.net)}</td></tr>
       <tr><td>Less previous billings</td><td class="num">(${peso(c.prevNet)})</td></tr>
+      ${c.disc ? `<tr><td>Amount this billing</td><td class="num">${peso(c.dueGross)}</td></tr><tr><td>Less: Discount</td><td class="num">(${peso(c.disc)})</td></tr>` : ""}
       <tr class="due"><td>Amount due this billing</td><td class="num">${peso(c.due)}</td></tr>
     </tbody></table></section>
     ${b.notes ? `<section><h3>Notes</h3><p class="pre">${esc(b.notes)}</p></section>` : ""}
@@ -131,6 +133,7 @@ function drawBillingForm() {
     <label class="f" for="b-contract">Contract amount (₱)<input id="b-contract" type="number" min="0" step="0.01" value="${b.contract_amount}"></label>
     <label class="f" for="b-dp">Downpayment recoupment (%)<input id="b-dp" type="number" min="0" max="100" step="0.01" value="${b.dp_percent}"></label>
     <label class="f" for="b-ret">Retention (%)<input id="b-ret" type="number" min="0" max="100" step="0.01" value="${b.retention_percent}"></label>
+    ${discFields("b", +b.discount ? { mode: "amt", value: +b.discount } : null, "Discount on this billing, optional")}
   </form>
   <div class="sec">Accomplishment</div>
   <div class="scroll"><table class="bitems"><thead><tr><th>Item of work</th><th class="num">Weight %</th><th class="num">Previous %</th><th class="num">This period %</th><th class="num">To date %</th><th></th></tr></thead><tbody id="b-items">
@@ -148,6 +151,7 @@ function readBillingForm() {
   const b = BDRAFT; const g = id => document.getElementById(id);
   b.billing_no = +g("b-no").value || 1; b.as_of = g("b-asof").value; b.period_start = g("b-ps").value; b.period_end = g("b-pe").value;
   b.contract_amount = +g("b-contract").value || 0; b.dp_percent = +g("b-dp").value || 0; b.retention_percent = +g("b-ret").value || 0; b.notes = g("b-notes").value;
+  { const d = discRead("b"); if (d !== undefined) b.discSpec = d; }
   document.querySelectorAll("[data-bi]").forEach(inp => { const it = b.items[+inp.dataset.bi]; if (!it) return; it[inp.dataset.k] = inp.dataset.k === "d" ? inp.value : (+inp.value || 0); });
   b.items.forEach(it => { it.p = Math.max(0, Math.min(100, +it.p || 0)); it.n = Math.max(0, Math.min(100 - it.p, +it.n || 0)); });
 }
@@ -158,7 +162,7 @@ function updateBillCalc() {
   box.innerHTML = `<div><span>Accomplishment to date</span><b>${(c.acc * 100).toFixed(2)}%</b><span class="${Math.abs(c.weight - 100) > 0.01 ? "neg" : ""}">Weights total ${c.weight.toFixed(2)}%${Math.abs(c.weight - 100) > 0.01 ? " (should be 100%)" : ""}</span></div>
     <div><span>Gross to date</span><b>${peso(c.gross)}</b><span>less recoupment ${pesoS(c.recoup)}, retention ${pesoS(c.retention)}</span></div>
     <div><span>Net to date</span><b>${peso(c.net)}</b><span>less previous billings ${pesoS(c.prevNet)}</span></div>
-    <div><span>Amount due this billing</span><b class="${c.due < 0 ? "neg" : "pos"}">${peso(c.due)}</b></div>`;
+    <div><span>Amount due this billing</span><b class="${c.due < 0 ? "neg" : "pos"}">${peso(c.due)}</b>${c.disc ? `<span>after ${pesoS(c.disc)} discount</span>` : ""}</div>`;
 }
 
 async function saveBilling(status) {
@@ -168,8 +172,10 @@ async function saveBilling(status) {
   const body = { project_id: b.project_id, billing_no: b.billing_no, basis: b.basis, as_of: b.as_of, period_start: nz(b.period_start), period_end: nz(b.period_end),
     contract_amount: b.contract_amount, items: b.items, dp_percent: b.dp_percent, retention_percent: b.retention_percent, notes: b.notes || "",
     gross_to_date: c.gross, net_to_date: c.net, previous_net: c.prevNet, amount_due: c.due, status };
-  if (b.id) return await q(sb.from("progress_billings").update(body).eq("id", b.id).select().single());
-  return await q(sb.from("progress_billings").insert(body).select().single());
+  if (c.disc || +b.discount) body.discount = c.disc;
+  const r = b.id ? await sb.from("progress_billings").update(body).eq("id", b.id).select().single() : await sb.from("progress_billings").insert(body).select().single();
+  if (r.error && /discount/.test(r.error.message || "")) throw new Error("Run update-024.sql in Supabase first to switch on discounts.");
+  if (r.error) throw r.error; return r.data;
 }
 let confirmWeights = false;
 
@@ -231,6 +237,7 @@ document.addEventListener("click", async ev => {
   } catch (e) { toast(friendly(e)); el.disabled = false; }
 });
 document.addEventListener("input", e => { if (e.target.closest && e.target.closest("#b-items, #bif")) updateBillCalc(); });
+document.addEventListener("change", e => { if (e.target.id === "b-dmode") updateBillCalc(); });
 document.addEventListener("change", e => {
   if (e.target.id === "b-proj" || e.target.id === "b-basis") {
     BDRAFT = newBillingFor(document.getElementById("b-proj").value, document.getElementById("b-basis").value); drawBillingForm();
