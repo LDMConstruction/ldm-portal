@@ -898,3 +898,8 @@ button.chip.on { background: #e6f7f6; border-color: var(--brand); color: var(--a
 .sg-prevbar .btn { background: #fff; } .sg-prevbar .btn.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
 .sg-prevsig { height: 110px; } .sg-prevsig .sigpad-hint { bottom: 30px; }
 .sg-undo { gap: 6px; } .sg-undo .btn[disabled] { opacity: .45; cursor: default; }
+.sg-understood { margin-top: 10px; border: 1px solid var(--line, #dde3e3); border-left: 4px solid var(--teal, #0f8a8a); border-radius: 10px; padding: 10px 12px; background: rgba(15,138,138,.04); }
+.sg-und-list { display: grid; gap: 4px; margin-top: 6px; }
+.sg-und-list .checkrow { display: flex; gap: 8px; align-items: flex-start; font-size: 13.5px; line-height: 1.4; }
+.sg-und-list .checkrow input { margin-top: 3px; }
+#sg-desc { width: 100%; min-height: 70px; resize: vertical; }

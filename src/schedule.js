@@ -66,11 +66,84 @@ function schDefaultCrit(p) {
 }
 
 /* Build the lines from the project's phases and items, link them, then scale every duration so the critical path fits the target. */
+/* ---------- project types: what changes from the standard house sequence ---------- */
+// on/off: phases ticked by default · f: duration factor per phase · skip: standard lines left out · add: [name, phase, days, links, must finish before]
+const SCH_TYPES = {
+  house: { name: "New house (residential)" },
+  reno: { name: "Renovation", on: ["Demolition"], f: { "Mobilization": 0.6, "Structural": 0.45, "Roofing & Masonry": 0.6, "MEPF Roughing": 0.8, "Finishing": 0.9 }, skip: ["Stairs"],
+    add: [["Protection of existing areas", "Mobilization", 3, [["Site clearing", "SS", 0]], ["Removal of existing works"]], ["Structural repairs and retrofitting", "Structural", 10, [["Removal of existing works", "FS", 0]], ["Columns"]]] },
+  commercial: { name: "Commercial building", f: { "Structural": 1.2, "MEPF Roughing": 1.4, "Finishing": 1.1 },
+    add: [["Fire protection roughing", "MEPF Roughing", 20, [["CHB laying", "SS", 10]], ["Ceiling works"]], ["Fire detection and alarm (FDAS)", "MEPF Roughing", 12, [["Electrical roughing", "SS", 10]], ["Ceiling works"]],
+      ["Electrical service entrance and genset", "MEPF Roughing", 10, [["Electrical roughing", "SS", 15]], ["Punchlist works"]], ["Inspections and utility connections", "Punchlist", 10, [["Fixtures and accessories", "FS", 0]], ["Turnover inspection"]]] },
+  fitout: { name: "Interior fit-out", on: ["Demolition"], off: ["Structural", "Roofing & Masonry"], f: { "Mobilization": 0.5, "MEPF Roughing": 0.7 },
+    add: [["Hoarding and site protection", "Mobilization", 3, [["Site clearing", "SS", 0]], []], ["Partitions and drywall", "Finishing", 15, [["Removal of existing works", "FS", 0]], ["Ceiling works", "Electrical roughing"]],
+      ["Built-ins and millwork", "Finishing", 15, [["Painting", "SS", 5]], ["Punchlist works"]], ["Furniture and loose fixtures", "Finishing", 5, [["Painting", "FS", 0]], ["Punchlist works"]]] },
+  extension: { name: "Extension or addition", on: ["Demolition"], f: { "Structural": 0.7, "Roofing & Masonry": 0.8, "Finishing": 0.85 },
+    add: [["Protection of occupied areas", "Mobilization", 3, [["Site clearing", "SS", 0]], []], ["Tie-in to the existing structure", "Structural", 6, [["Columns", "SS", 5]], ["Beams and slabs"]],
+      ["Tie-in of roofing and utilities", "Roofing & Masonry", 5, [["Roofing installation", "SS", 3]], ["Ceiling works"]]] },
+  steel: { name: "Warehouse or steel structure", f: { "Structural": 0.8, "Roofing & Masonry": 0.8, "Finishing": 0.6 }, skip: ["Columns", "Beams and slabs", "Stairs", "Plastering"],
+    add: [["Steel columns and rafters erection", "Structural", 20, [["Excavation and footings", "FS", 0]], ["Roof framing"]], ["Slab on grade", "Structural", 12, [["Steel columns and rafters erection", "SS", 8]], ["Tile works"]],
+      ["Wall cladding", "Roofing & Masonry", 15, [["Roofing installation", "SS", 5]], ["Painting"]]] } };
+const SCH_WET = /excavat|footing|column|beam|slab|roof|clearing|pool|landscap|fence|pil|retaining|basement|steel/i; // works the rain slows down
+const SCH_MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+function schParseDate(t, after) {
+  const m = t.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:,?\s*(\d{4}))?/i); if (!m) return null;
+  const mo = SCH_MONTHS[m[1].slice(0, 3).toLowerCase()], d = +m[2]; let y = m[3] ? +m[3] : schD(after || schIso(new Date())).getFullYear();
+  let iso = schIso(new Date(y, mo, d)); if (!m[3] && after && iso <= after) iso = schIso(new Date(y + 1, mo, d)); return iso;
+}
+// Read the description. Each finding: key, what was found, what it does, and the change it makes when generating.
+function schUnderstand(crit) {
+  const t = (crit.desc || "").trim(), out = [], used = []; if (!t) return { items: [{ key: "rain", label: "Rainy season (Jun to Nov)", text: "excavation, structural and roofing works in those months get 15% more days", fx: { rain: 1 } }], unused: [] };
+  const hit = (key, re, label, text, fx) => { const m = t.match(re); if (m) { out.push({ key, label: typeof label === "function" ? label(m) : label, text, fx }); used.push(re); } return m; };
+  hit("storeys", /\b(\d)\s*-?\s*(storey|story|stories|storeys|floors?|palapag)\b/i, m => `${m[1]} storey${+m[1] > 1 ? "s" : ""}`, "sets the number of storeys", { storeys: 1 });
+  hit("bungalow", /\bbungalow\b/i, "Bungalow", "sets one storey", { storeys1: 1 });
+  hit("area", /\b(\d{2,5})\s*(sqm|sq\.?\s*m|square met)/i, m => `${m[1]} sqm`, "sets the floor area", { area: 1 });
+  hit("start", /\b(start(?:s|ing)?|mobiliz\w*)\b[^.,;]*?\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(,?\s*\d{4})?/i, m => `Start ${schFmt(schParseDate(m[0]), true)}`, "sets construction start", { start: 1 });
+  hit("deadline", /\b(before|by|until|not later than|turn ?over (?:on|by)?|deadline)\b[^.,;]*?\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(,?\s*\d{4})?/i, m => `Turnover by ${schFmt(schParseDate(m[0], crit.start), true)}`, "sets the target so the schedule fits", { deadline: 1 });
+  hit("nosun", /\bno\s+sunday|mon(day)?\s*(to|-)\s*sat/i, "No Sunday work", "work days Mon to Sat", { workdays: 6 });
+  hit("nosat", /\bno\s+saturday|weekdays only|mon(day)?\s*(to|-)\s*fri/i, "No Saturday work", "work days Mon to Fri", { workdays: 5 });
+  hit("roofdeck", /roof\s*deck|terrace|rooftop/i, "Roof deck", "adds roof deck waterproofing and finishing", { add: [["Roof deck waterproofing", "Roofing & Masonry", 8, [["Beams and slabs", "FS", 0]], ["Tile works"]], ["Roof deck finishing", "Finishing", 10, [["Tile works", "SS", 5]], ["Punchlist works"]]] });
+  hit("pool", /\bpool\b|swimming/i, "Pool", "adds pool works alongside the house", { add: [["Pool excavation and structure", "Structural", 20, [["Excavation and footings", "SS", 10]], []], ["Pool tiling and equipment", "Finishing", 15, [["Pool excavation and structure", "FS", 5]], ["Punchlist works"]]] });
+  hit("basement", /basement|silong/i, "Basement", "adds basement excavation, shoring and waterproofing; structural works take 25% longer", { f: { "Structural": 1.25 }, add: [["Basement excavation and shoring", "Structural", 15, [["Layout and staking", "FS", 0]], ["Excavation and footings"]], ["Basement waterproofing", "Structural", 8, [["Basement excavation and shoring", "SS", 8]], ["Columns"]]] });
+  hit("mezz", /mezzanine|loft/i, "Mezzanine", "adds mezzanine framing", { add: [["Mezzanine framing", "Structural", 10, [["Columns", "SS", 10]], ["Ceiling works"]]] });
+  hit("lift", /elevator|\blift\b/i, "Elevator", "adds elevator installation (allow for supplier lead time)", { add: [["Elevator installation", "MEPF Roughing", 20, [["Beams and slabs", "FS", 0]], ["Punchlist works"]]] });
+  hit("solar", /solar/i, "Solar panels", "adds solar installation after roofing", { add: [["Solar panels installation", "Finishing", 5, [["Roofing installation", "FS", 0]], ["Punchlist works"]]] });
+  hit("genset", /generator|genset/i, "Generator", "adds generator set installation", { add: [["Generator set installation", "MEPF Roughing", 5, [["Electrical roughing", "SS", 15]], ["Punchlist works"]]] });
+  hit("septic", /septic|poso negro|\bstp\b|sewage/i, "Septic tank or STP", "adds it with the footings", { add: [["Septic tank and sewage works", "Structural", 8, [["Excavation and footings", "SS", 5]], ["Punchlist works"]]] });
+  hit("fence", /fence|gate|perimeter|bakod/i, "Fence and gate", "adds perimeter fence and gate works", { add: [["Perimeter fence and gate", "Finishing", 12, [["CHB laying", "SS", 10]], ["Punchlist works"]]] });
+  hit("landscape", /landscap|garden|lawn|hardscape/i, "Landscaping", "adds landscaping near the end", { add: [["Landscaping", "Finishing", 10, [["Painting", "SS", 10]], ["Punchlist works"]]] });
+  hit("slope", /slope|sloping|hillside|retaining/i, "Sloping site", "adds slope protection or retaining wall; structural works take 15% longer", { f: { "Structural": 1.15 }, add: [["Slope protection and retaining wall", "Structural", 12, [["Excavation and footings", "SS", 0]], ["Columns"]]] });
+  hit("piles", /soft soil|poor soil|pile|piling|reclaimed/i, "Soft soil / piling", "adds piling works before the footings", { add: [["Piling works", "Structural", 15, [["Layout and staking", "FS", 0]], ["Excavation and footings"]]] });
+  hit("access", /narrow|limited access|tight (site|lot)|congested|no parking|small lot|inner lot/i, "Narrow lot, limited access", "structural and masonry works take 10% longer", { f: { "Structural": 1.1, "Roofing & Masonry": 1.1 } });
+  const sup = t.match(/(client|owner)[^.;]*?(suppl|provid|furnish|buy|purchase)[^.;]*/i);
+  if (sup) { const SUP = [[/cabinet|kitchen|millwork/i, "cabinets", "Fixtures and accessories|cabinet|millwork|built-in"], [/light/i, "lighting", "Fixtures and accessories|light"], [/fixture|sanitary|faucet/i, "fixtures", "Fixtures and accessories"],
+      [/tile/i, "tiles", "Tile works"], [/door|window/i, "doors and windows", "Doors and windows"], [/appliance/i, "appliances", "Fixtures and accessories"], [/aircon|air con/i, "aircon units", "Mechanical and aircon"]].filter(([re]) => re.test(sup[0]));
+    const what = SUP.length ? SUP : [[0, "items", "Fixtures and accessories"]];
+    out.push({ key: "supply", label: `Client-supplied ${what.map(x => x[1]).join(", ").replace(/, ([^,]*)$/, " and $1")}`, text: `${[...new Set(what.flatMap(x => x[2].split("|")[0]))].join(", ")} wait for delivery (10 work days lead time)`, fx: { lead: what.map(x => x[2]) } }); used.push(/(client|owner)[^.;]*?(suppl|provid|furnish|buy|purchase)/i); }
+  out.push({ key: "rain", label: "Rainy season (Jun to Nov)", text: "excavation, structural and roofing works in those months get 15% more days", fx: { rain: 1 } });
+  const unused = t.split(/[.,;\n]+/).map(x => x.trim()).filter(x => x.length > 2 && !/^\d+$/.test(x) && !used.some(re => re.test(x)) && !/^(and|with|the|a)$/i.test(x));
+  return { items: out, unused };
+}
+function schSuggestMonthsC(c) { return schSuggestMonths(c.area, c.storeys) * (({ reno: 0.6, fitout: 0.45, extension: 0.7, commercial: 1.25, steel: 0.75 })[c.type] || 1); }
+
+/* Build the lines from the project's phases and items, link them, then scale every duration so the critical path fits the target. */
 function schGenerate(p, crit, old) {
+  const U = schUnderstand(crit), on = U.items.filter(x => !(crit.off || []).includes(x.key)), fx = Object.assign({}, ...on.map(x => x.fx));
+  const T = SCH_TYPES[crit.type] || SCH_TYPES.house, factor = {};
+  // criteria set by the description
+  const tx = crit.desc || "";
+  if (fx.storeys) { const m = tx.match(/\b(\d)\s*-?\s*(storey|story|stories|storeys|floors?|palapag)\b/i); if (m) crit.storeys = +m[1]; }
+  if (fx.storeys1) crit.storeys = 1;
+  if (fx.area) { const m = tx.match(/\b(\d{2,5})\s*(sqm|sq\.?\s*m|square met)/i); if (m) crit.area = +m[1]; }
+  if (fx.start) { const m = tx.match(/\b(start(?:s|ing)?|mobiliz\w*)\b[^.,;]*/i); const d = m && schParseDate(m[0]); if (d) crit.start = d; }
+  if (fx.workdays) crit.workdays = fx.workdays;
+  let deadline = null; if (fx.deadline) { const m = tx.match(/\b(before|by|until|not later than|turn ?over (?:on|by)?|deadline)\b[^.,;]*/i); deadline = m && schParseDate(m[0], crit.start); }
+  on.forEach(x => Object.entries((x.fx && x.fx.f) || {}).forEach(([ph, v]) => factor[ph] = (factor[ph] || 1) * v));
+  Object.entries(T.f || {}).forEach(([ph, v]) => factor[ph] = (factor[ph] || 1) * v);
   const keep = {}; (old && old.lines || []).forEach(l => { if (l.edited && l.it) keep[l.ph + "/" + l.it] = l; });
-  const stages = crit.scope.map(ph => ({ ph, name: phaseName(p, ph) })), lines = [], byName = {};
+  const stages = crit.scope.map(ph => ({ ph, name: phaseName(p, ph) })), lines = [], byName = {}, skip = new Set(T.skip || []);
   stages.forEach(st => {
-    const its = itemsOf(p, st.ph).length ? itemsOf(p, st.ph) : standardItems(st.ph);
+    const its = (itemsOf(p, st.ph).length ? itemsOf(p, st.ph) : standardItems(st.ph)).filter(it => !skip.has(it.name) || itemsOf(p, st.ph).length && !standardItems(st.ph).some(x => x.name === it.name));
     (its.length ? its : [{ id: "", name: st.name }]).forEach(it => {
       const k = keep[st.ph + "/" + it.id];
       const t = SCH_TPL[it.name] || [8, null];
@@ -84,16 +157,46 @@ function schGenerate(p, crit, old) {
     const want = (l._tpl || []).map(([n, t, lag]) => byName[n] && byName[n] !== l ? { id: byName[n].id, t, lag } : null).filter(Boolean);
     l.deps = want.length ? want : (i > 0 ? [{ id: lines[i - 1].id, t: "FS", lag: 0 }] : []);
   });
-  const succ = new Set(lines.flatMap(l => l.deps.map(d => d.id)));
-  const ends = lines.filter(l => !succ.has(l.id));
-  const ms = { id: schUid(), ph: stages.length ? stages[stages.length - 1].ph : "", it: null, name: "Turnover", dur: 0, deps: ends.map(l => ({ id: l.id, t: "FS", lag: 0 })), pin: null, ms: true, edited: false, act: null };
-  lines.push(ms);
-  // scale to the target duration
-  const months = +crit.months || schSuggestMonths(crit.area, crit.storeys), target = Math.round(months * (+crit.workdays === 5 ? 22 : 26));
-  const len = schCPM({ criteria: crit, lines }).finish || 1, k = target / len;
+  // scale the standard sequence to the target duration
+  const target0 = Math.round((+crit.months || schSuggestMonthsC(crit)) * (+crit.workdays === 5 ? 22 : 26));
+  const len = schCPM({ criteria: crit, lines }).finish || 1, k = target0 / len;
   crit.k = Math.round(k * 1000) / 1000;
-  lines.forEach(l => { if (!l._keep && !l.ms) l.dur = Math.max(1, Math.round(l.dur * k)); l.deps.forEach(d => { d.lag = Math.round(d.lag * k); }); delete l._tpl; delete l._keep; });
-  return { stages, lines };
+  lines.forEach(l => { if (!l._keep) l.dur = Math.max(1, Math.round(l.dur * k * (factor[l.ph] || 1))); l.deps.forEach(d => { d.lag = Math.round(d.lag * k); }); });
+  // works added by the project type and the description
+  const adds = (T.add || []).concat(...on.map(x => (x.fx && x.fx.add) || []));
+  adds.forEach(([name, ph, u, deps, before]) => {
+    if (byName[name] || lines.some(l => l.name.toLowerCase() === name.toLowerCase())) return;
+    const st = stages.find(x => x.ph === ph) || stages.find(x => x.ph === "Finishing") || stages[stages.length - 1]; if (!st) return;
+    const l = { id: schUid(), ph: st.ph, it: null, name, dur: Math.max(1, Math.round(u * k * (factor[st.ph] || 1))), deps: [], pin: null, ms: false, edited: false, act: null };
+    l.deps = deps.map(([n, t, lag]) => byName[n] ? { id: byName[n].id, t, lag: Math.round(lag * k) } : null).filter(Boolean);
+    if (!l.deps.length) { const prev = lines.filter(x => x.ph === st.ph).pop() || lines[lines.length - 1]; if (prev) l.deps = [{ id: prev.id, t: "FS", lag: 0 }]; }
+    const at = lines.map((x, i) => [x, i]).filter(([x]) => x.ph === st.ph).pop(); lines.splice(at ? at[1] + 1 : lines.length, 0, l); byName[name] = l;
+    (before || []).forEach(n => { const b = byName[n]; if (b && b !== l) b.deps.push({ id: l.id, t: "FS", lag: 0 }); });
+  });
+  // client-supplied items wait for delivery
+  if (fx.lead) lines.forEach(l => { if (fx.lead.some(w => new RegExp(w, "i").test(l.name)) && l.deps.length && l.note !== "client supplied") { l.deps.forEach(d => d.lag += 10); l.note = "client supplied"; } });
+  // turnover milestone
+  const succ = new Set(lines.flatMap(l => l.deps.map(d => d.id)));
+  lines.push({ id: schUid(), ph: stages.length ? stages[stages.length - 1].ph : "", it: null, name: "Turnover", dur: 0, deps: lines.filter(l => !succ.has(l.id)).map(l => ({ id: l.id, t: "FS", lag: 0 })), pin: null, ms: true, edited: false, act: null });
+  // the rainy season: weather-exposed works starting June to November take 15% longer
+  if (fx.rain) { const c = schCPM({ criteria: crit, lines }); lines.forEach(l => { if (l.ms || l._keep || !SCH_WET.test(l.name)) return; const mo = +c.n[l.id].start.slice(5, 7); if (mo >= 6 && mo <= 11) l.dur = Math.max(l.dur + 1, Math.round(l.dur * 1.15)); }); }
+  // a deadline: squeeze or stretch everything to fit it
+  let fit = null;
+  if (deadline) { const cal = schCal(crit), want = schIdx(cal, deadline) + 1, now = schCPM({ criteria: crit, lines }).finish;
+    if (want > 10 && now) { const r = want / now; if (r < 1) lines.forEach(l => { if (!l._keep && !l.ms) l.dur = Math.max(1, Math.round(l.dur * r)); l.deps.forEach(d => { d.lag = Math.round(d.lag * r); }); }); fit = { deadline, ratio: Math.min(1, r) }; crit.months = 0; } }
+  lines.forEach(l => { delete l._tpl; delete l._keep; });
+  if (fit) { const end = schCPM({ criteria: crit, lines }).end; fit.end = end; fit.spare = Math.round((schD(deadline) - schD(end)) / 864e5); }
+  return { stages, lines, fit };
+}
+// how the description would play out, for the "What the portal understood" list
+function schUnderstoodHtml(s) {
+  const crit = s.criteria || {}, U = schUnderstand(crit), off = crit.off || [], p = schProj(s.project_id);
+  if (!crit.desc && !crit.type) return "";
+  let fitTxt = "";
+  if (U.items.some(x => x.key === "deadline") && !off.includes("deadline") && p) { try { const g = schGenerate(p, JSON.parse(JSON.stringify(crit)), s); if (g.fit) fitTxt = g.fit.spare >= 0 ? ` · fits, ending ${schFmt(g.fit.end, true)} (${g.fit.spare} days to spare)${g.fit.ratio < 0.8 ? ` <b class="neg">but only by cutting the usual durations to ${Math.round(g.fit.ratio * 100)}%: plan for bigger crews</b>` : ""}` : ` · <b class="neg">too tight: ends ${schFmt(g.fit.end, true)}, ${-g.fit.spare} days late</b>`; } catch (e) {} }
+  return `<div class="sg-understood"><b>What the portal understood</b> <span class="small muted">untick anything that's wrong, then generate</span><div class="sg-und-list">
+    ${U.items.map(x => `<label class="checkrow"><input type="checkbox" data-und="${x.key}" ${off.includes(x.key) ? "" : "checked"}> <span><b>${esc(x.label)}</b> · ${esc(x.text)}${x.key === "deadline" ? fitTxt : ""}</span></label>`).join("")}</div>
+    ${U.unused.length ? `<p class="small muted" style="margin:8px 0 0">Not used: ${U.unused.map(u => `<i>"${esc(u)}"</i>`).join(", ")}. Add these yourself after generating if they matter.</p>` : ""}</div>`;
 }
 
 /* ---------- critical path method ---------- */
@@ -281,13 +384,16 @@ function vSchedule() {
       <div class="row"><button class="btn" data-a="sg-preview" data-id="${s.id}">Preview as client</button><button class="btn" data-a="sg-pdf" data-id="${s.id}">Download PDF</button><button class="btn" data-a="sg-save">Save draft</button>${IS("owner") ? `<button class="btn primary" data-a="sg-approve">Approve and send to client</button>` : `<button class="btn primary" data-a="sg-send">Send to Engr. Lester for approval</button>`}${s.status !== "review" ? `<button class="btn danger" data-a="sg-delete">Delete draft</button>` : `<button class="btn" data-a="sg-return">Return with notes</button>`}</div></div>
     ${notes}
     <div class="card"><h2>Criteria · the portal builds the schedule from these</h2>
-      <div class="fg sg-crit">${inp("sg-start", "Construction start", crit.start, 'type="date"')}${inp("sg-area", "Floor area (sqm)", crit.area, 'type="number" min="10" step="1"')}
+      <div class="fg sg-crit"><label class="f" for="sg-type">Project type<select id="sg-type">${Object.entries(SCH_TYPES).map(([k, t]) => `<option value="${k}" ${(crit.type || "house") === k ? "selected" : ""}>${t.name}</option>`).join("")}</select></label>${inp("sg-start", "Construction start", crit.start, 'type="date"')}${inp("sg-area", "Floor area (sqm)", crit.area, 'type="number" min="10" step="1"')}
         <label class="f" for="sg-storeys">Storeys<select id="sg-storeys">${[1, 2, 3, 4, 5].map(n => `<option ${+crit.storeys === n ? "selected" : ""}>${n}</option>`).join("")}</select></label>
-        <label class="f" for="sg-months">Target duration<select id="sg-months"><option value="0">Suggested: ${schSuggestMonths(crit.area, crit.storeys)} months</option>${Array.from({ length: 22 }, (_, i) => i + 3).map(n => `<option value="${n}" ${+crit.months === n ? "selected" : ""}>${n} months</option>`).join("")}</select></label>
+        <label class="f" for="sg-months">Target duration<select id="sg-months"><option value="0">Suggested: ${Math.max(2, Math.round(schSuggestMonthsC(crit)))} months</option>${Array.from({ length: 22 }, (_, i) => i + 3).map(n => `<option value="${n}" ${+crit.months === n ? "selected" : ""}>${n} months</option>`).join("")}</select></label>
         <label class="f" for="sg-wd">Work days<select id="sg-wd"><option value="6" ${+crit.workdays !== 5 ? "selected" : ""}>Mon to Sat</option><option value="5" ${+crit.workdays === 5 ? "selected" : ""}>Mon to Fri</option></select></label>
         <label class="f" for="sg-hol">Holidays<select id="sg-hol"><option value="regular" ${crit.holidays === "regular" ? "selected" : ""}>Skip PH regular holidays</option><option value="all" ${crit.holidays === "all" ? "selected" : ""}>Skip regular and special holidays</option><option value="none" ${crit.holidays === "none" ? "selected" : ""}>Work through holidays</option></select></label></div>
+      <label class="f" for="sg-desc" style="margin-top:12px">Tell the portal about this project <span class="small muted" style="font-weight:400">optional · not shown to the client</span>
+        <textarea id="sg-desc" rows="3" placeholder="e.g. 2-storey with roof deck and small pool, narrow lot with limited access, client supplies the kitchen cabinets, needs turnover before Dec 15. No Sunday work.">${esc(crit.desc || "")}</textarea></label>
+      <div id="sg-und">${schUnderstoodHtml(s)}</div>
       <div class="f" style="margin-top:10px">Scope (the project's construction phases)<div class="chips">${phs.filter(ph => ap.has(ph)).map(ph => `<button type="button" class="chip ${(crit.scope || []).includes(ph) ? "on" : ""}" data-a="sg-scope" data-ph="${esc(ph)}">${esc(phaseName(p, ph))}</button>`).join("")}</div></div>
-      <div class="row" style="margin-top:12px">${s.lines.length ? "" : schUndoBtns()}<button class="btn teal" data-a="sg-gen">${s.lines.length ? "Generate again" : "Generate schedule"}</button><span class="small muted">${s.lines.length ? "Lines you moved or changed by hand are kept. " : ""}Tasks are linked by the critical path method; works overlap where they can.</span></div></div>
+      <div class="row" style="margin-top:12px">${s.lines.length ? "" : schUndoBtns()}<button class="btn teal" data-a="sg-gen">${s.lines.length ? "Generate again" : crit.desc ? "Generate schedule from these" : "Generate schedule"}</button><span class="small muted">${s.lines.length ? "Lines you moved or changed by hand are kept. " : ""}Tasks are linked by the critical path method; works overlap where they can.</span></div></div>
     ${s.lines.length ? `<div class="sg-tool">${modeSeg}${schUndoBtns()}<span class="small muted">Drag a bar to move it, drag its right end to change the work days, or click a line's name to edit its dates and links. ↑ ↓ move · ✕ remove.</span></div>
     ${schSummary(s, c)}${schChart(s, { edit: true })}` : `<div class="card"><div class="empty">Set the criteria, then click Generate schedule.</div></div>`}${history}`;
   }
@@ -517,6 +623,8 @@ function schInsertLine(l, before) {
 /* ---------- editing ---------- */
 function schReadCrit() {
   if (!SD) return; const g = id => (document.getElementById(id) || {}).value, c = SD.criteria = SD.criteria || {};
+  if (g("sg-desc") !== undefined) c.desc = g("sg-desc");
+  if (g("sg-type") !== undefined) c.type = g("sg-type");
   if (g("sg-start") !== undefined) Object.assign(c, { start: g("sg-start") || c.start, area: +g("sg-area") || 0, storeys: +g("sg-storeys") || 1, months: +g("sg-months") || 0, workdays: +g("sg-wd") || 6, holidays: g("sg-hol") || "regular" });
 }
 /* undo / redo: every edit to the draft is a step (up to 50) */
@@ -642,7 +750,7 @@ document.addEventListener("click", async e => {
     else if (a === "sg-gen") { schReadCrit(); if (!SD.criteria.scope || !SD.criteria.scope.length) { toast("Choose at least one phase in the scope."); return; }
       const g = schGenerate(schProj(SD.project_id), SD.criteria, SD); const extra = SD.stages.filter(st => !SD.criteria.scope.includes(st.ph) && !allPhaseIds(schProj(SD.project_id)).includes(st.ph));
       SD.stages = g.stages.concat(extra); SD.lines = g.lines.concat(SD.lines.filter(l => extra.some(st => st.ph === l.ph)));
-      schDirty(); render(); toast("Schedule generated. Adjust anything below, then save."); }
+      schDirty(); render(); toast(g.fit ? (g.fit.spare >= 0 ? `Schedule generated to finish by ${schFmt(g.fit.end, true)}, ${g.fit.spare} days before the deadline${g.fit.ratio < 0.8 ? `, with durations cut to ${Math.round(g.fit.ratio * 100)}% of usual` : ""}.` : `Too tight: even squeezed, it ends ${schFmt(g.fit.end, true)}, ${-g.fit.spare} days after the deadline.`) : "Schedule generated. Adjust anything below, then save."); }
     else if (a === "sg-save") { el.disabled = true; await schSave(); render(); toast("Draft saved"); }
     else if (a === "sg-send") { if (!SD.lines.length) { toast("Generate the schedule first."); return; } el.disabled = true; await schSave("review", { sent_at: new Date().toISOString() }); SD = null; render(); toast("Sent to Engr. Lester for approval"); }
     else if (a === "sg-approve") { if (!SD.lines.length) { toast("Generate the schedule first."); return; } el.disabled = true; await schSave("client", { owner_approved_at: new Date().toISOString(), owner_note: "" }); SD = null; render(); toast("Approved and sent to the client for their approval"); }
@@ -710,6 +818,7 @@ document.addEventListener("click", async e => {
 });
 document.addEventListener("input", e => {
   const t = e.target;
+  if (t.id === "sg-desc" && SD) { schReadCrit(); clearTimeout(schReadCrit.t); schReadCrit.t = setTimeout(() => { const b = document.getElementById("sg-und"); if (b) b.innerHTML = schUnderstoodHtml(SD); }, 350); return; }
   if (t.id === "sl-name" && document.getElementById("sl-sug") && SD) { const nm = t.value.trim(), box = document.getElementById("sl-sug");
     box.innerHTML = nm.length < 3 ? `<p class="small muted" style="margin:0">Type the work. The portal suggests its stage, work days and links.</p>` : schSuggestHtml(SD, schSuggest(SD, nm, S.sgEdit && S.sgEdit.si)); }
   if (t.dataset && t.dataset.cost && IS("owner")) { const s = SD && SD.id === S.schedId ? SD : schOf(S.schedId); const p = schProj(s.project_id), l = s.lines.find(x => x.id === t.dataset.cost); if (!l) return;
@@ -720,6 +829,11 @@ document.addEventListener("change", e => {
   const t = e.target;
   if (t.dataset && t.dataset.cost) { render(); return; }
   if (t.id === "sl-pinmode") { const pin = document.getElementById("sl-pin"); if (pin) pin.hidden = t.value !== "pin"; return; }
+  if (t.dataset && t.dataset.und && SD) { schReadCrit(); const off = SD.criteria.off = (SD.criteria.off || []).filter(k => k !== t.dataset.und); if (!t.checked) off.push(t.dataset.und); schDirty("changed what the portal uses"); document.getElementById("sg-und").innerHTML = schUnderstoodHtml(SD); return; }
+  if (t.id === "sg-type" && SD) { schReadCrit(); const T = SCH_TYPES[t.value] || {}, p = schProj(SD.project_id), ap = new Set(applicable(p)), order = schConsPhases(p);
+    const sc = new Set(SD.criteria.scope || []); (T.on || []).forEach(ph => ap.has(ph) && sc.add(ph)); (T.off || []).forEach(ph => sc.delete(ph));
+    if (t.value === "house" || t.value === "commercial" || t.value === "steel") { ["Structural", "Roofing & Masonry"].forEach(ph => ap.has(ph) && sc.add(ph)); }
+    SD.criteria.scope = order.filter(ph => sc.has(ph)); schDirty("changed the project type"); render(); return; }
   if (SD && t.closest && t.closest(".sg-crit")) { schReadCrit(); schDirty("changed the criteria"); if (t.id === "sg-area" || t.id === "sg-storeys") render(); return; }
   if (t.dataset && t.dataset.act) { // actual started / finished / % done
     const s = schOf(S.schedId); if (!s) return; const l = s.lines.find(x => x.id === t.dataset.id); if (!l) return; const a = l.act = { ...(l.act || {}), on: true };
