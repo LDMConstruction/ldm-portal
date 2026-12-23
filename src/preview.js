@@ -121,7 +121,7 @@ document.addEventListener("click", e => {
   if (a === "pv-enter") { e.preventDefault(); e.stopImmediatePropagation(); pvEnter(el.dataset.id, "client"); return; }
   if (a === "pv-emp") { e.preventDefault(); e.stopImmediatePropagation(); pvEnter(el.dataset.id, "employee"); return; }
   if (a === "pv-exit") { e.preventDefault(); e.stopImmediatePropagation(); pvExit(); return; }
-  if (PV && !PV_SAFE.has(a) && !/^open-|^ph-|^run-|^filter/.test(a)) { e.preventDefault(); e.stopImmediatePropagation(); toast(`${PV.kind === "employee" ? "Employee" : "Client"} view is read only. Exit to make changes.`); }
+  if (PV && !PV_SAFE.has(a) && !/^open-|^ph-|^run-|^filter|^mob-/.test(a)) { e.preventDefault(); e.stopImmediatePropagation(); toast(`${PV.kind === "employee" ? "Employee" : "Client"} view is read only. Exit to make changes.`); }
 }, true);
 document.addEventListener("submit", e => { if (PV && !(e.target.id || "").startsWith("af-")) { e.preventDefault(); e.stopImmediatePropagation(); toast("This view is read only."); } }, true);
 /* progress sliders and checkboxes: put them back instead of saving */
