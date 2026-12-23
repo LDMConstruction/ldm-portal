@@ -17,7 +17,7 @@ function fromProject(r, f) {
     status: r.status, phase: r.phase || "", progress: r.progress || 0, phaseProgress: pp, phasesNA: r.phases_na || [], phaseWeights: r.phase_weights || null, phasePlan: r.phase_plan || null,
     onboardDate: r.onboard_date || "", startDate: r.start_date || "", mobilizationDate: r.mobilization_date || "", endDate: r.end_date || "",
     lat: r.lat, lng: r.lng, notes: r.notes || "",
-    designContract: dc, constructionContract: cc, contract: dc + cc, designDiscount: num(f.design_discount), constructionDiscount: num(f.construction_discount), designCost: num(f.design_cost), estCost: num(f.direct_cost),
+    designContract: dc, constructionContract: cc, contract: dc + cc, designDiscount: num(f.design_discount), constructionDiscount: num(f.construction_discount), scopeCosts: f.scope_costs || null, designCost: num(f.design_cost), estCost: num(f.direct_cost),
     contractType: f.contract_type || "lump_sum", feePct: num(f.pm_fee_pct), feeBilling: f.pm_fee_billing || "closeout" };
 }
 function toProject(d) {
@@ -30,6 +30,7 @@ function toFinance(d) {
   const design = num(d.designContract);
   const constr = d.constructionContract !== undefined && d.constructionContract !== "" ? num(d.constructionContract) : Math.max(0, num(d.contract) - design);
   const out = { design_contract: design, construction_contract: constr, design_cost: num(d.designCost), direct_cost: num(d.estCost) };
+  if (d.scopeCosts && typeof d.scopeCosts === "object") out.scope_costs = d.scopeCosts;
   if (num(d.designDiscount) || num(d.constructionDiscount) || d.hadDiscount) { out.design_discount = num(d.designDiscount); out.construction_discount = num(d.constructionDiscount); }
   if (d.contractType === "cost_plus" || (d.contractType && d.contractType !== "lump_sum") || num(d.feePct)) { out.contract_type = d.contractType || "lump_sum"; out.pm_fee_pct = num(d.feePct); if (d.contractType === "cost_plus" && d.feeBilling) out.pm_fee_billing = d.feeBilling === "monthly" ? "monthly" : "closeout"; }
   else if (d.contractType === "lump_sum") { out.contract_type = "lump_sum"; out.pm_fee_pct = 0; }
@@ -99,6 +100,7 @@ async function write(path, data, del) {
         if (pr.error) throw pr.error;
         if (missing.length) toast(`Saved, but your phase ${missing.includes("update-017") ? "list and items" : "weights"} need ${missing.join(" and ")}.sql in Supabase.`);
         { const fin0 = toFinance(data); let fr = await sb.from("project_finance").upsert({ project_id: id, ...fin0 });
+          if (fr.error && /scope_costs/.test(fr.error.message || "")) { delete fin0.scope_costs; fr = await sb.from("project_finance").upsert({ project_id: id, ...fin0 }); if (!fr.error && data.scopeCosts) setTimeout(() => toast("Costs need update-027.sql in Supabase before they can be saved."), 600); }
           if (fr.error && /discount/.test(fr.error.message || "")) { delete fin0.design_discount; delete fin0.construction_discount; fr = await sb.from("project_finance").upsert({ project_id: id, ...fin0 }); if (!fr.error) setTimeout(() => toast("Saved without the discount. Run update-024.sql in Supabase to switch on discounts."), 600); }
           if (fr.error) throw fr.error; }
       } else {

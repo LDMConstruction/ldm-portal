@@ -91,6 +91,7 @@ function schGenerate(p, crit, old) {
   // scale to the target duration
   const months = +crit.months || schSuggestMonths(crit.area, crit.storeys), target = Math.round(months * (+crit.workdays === 5 ? 22 : 26));
   const len = schCPM({ criteria: crit, lines }).finish || 1, k = target / len;
+  crit.k = Math.round(k * 1000) / 1000;
   lines.forEach(l => { if (!l._keep && !l.ms) l.dur = Math.max(1, Math.round(l.dur * k)); l.deps.forEach(d => { d.lag = Math.round(d.lag * k); }); delete l._tpl; delete l._keep; });
   return { stages, lines };
 }
@@ -123,22 +124,39 @@ function schCPM(s) {
 
 /* ---------- progress: planned by today vs actual ---------- */
 const schWork = s => (s.lines || []).filter(l => !l.ms && +l.dur > 0);
-function schActPct(l) { const a = l.act || {}; return a.f ? 100 : Math.max(0, Math.min(100, +a.pct || 0)); }
-function schPlannedAt(s, c, idx) { const L = schWork(s), tot = L.reduce((a, l) => a + +l.dur, 0); if (!tot) return 0;
-  return L.reduce((a, l) => { const x = c.n[l.id]; return a + Math.max(0, Math.min(+l.dur, idx - x.es)); }, 0) / tot * 100; }
+const schItem = (p, l) => p && l.it ? itemsOf(p, l.ph).find(it => it.id === l.it) : null;
+// A line tied to a project checklist item shares that item's %: updating either page updates both.
+function schActPct(l, s) {
+  const p = s && S.projects.find(x => x.id === s.project_id);
+  if (p && schItem(p, l)) return Math.max(0, Math.min(100, +((p.phaseProgress || {})[l.ph + "/" + l.it]) || 0));
+  const a = l.act || {}; return a.f ? 100 : Math.max(0, Math.min(100, +a.pct || 0));
+}
+// Weight of a line: from the costs (the same weights as Project Progress) once every line is tied to a costed item, otherwise its work days.
+function schWeights(s) {
+  const p = S.projects.find(x => x.id === s.project_id), L = schWork(s), out = {};
+  const costMode = p && p.phasePlan && p.phasePlan.costWeights && L.length && L.every(l => schItem(p, l));
+  if (!costMode) { L.forEach(l => out[l.id] = +l.dur); return out; }
+  const phs = [...new Set(L.map(l => l.ph))], pw = {}; phs.forEach(ph => pw[ph] = Math.max(0, wPhase(p, ph)));
+  const pTot = phs.reduce((a, ph) => a + pw[ph], 0) || 1;
+  phs.forEach(ph => { const its = L.filter(l => l.ph === ph), iw = its.map(l => Math.max(0, +(schItem(p, l).w) || 0)), iTot = iw.reduce((a, v) => a + v, 0);
+    its.forEach((l, i) => out[l.id] = pw[ph] / pTot * (iTot ? iw[i] / iTot : 1 / its.length) * 1000); });
+  return out;
+}
+function schPlannedAt(s, c, idx, W) { W = W || schWeights(s); const L = schWork(s), tot = L.reduce((a, l) => a + W[l.id], 0); if (!tot) return 0;
+  return L.reduce((a, l) => { const x = c.n[l.id]; return a + W[l.id] * Math.max(0, Math.min(+l.dur, idx - x.es)) / +l.dur; }, 0) / tot * 100; }
 function schStatus(s) {
-  const c = schCPM(s), L = schWork(s), tot = L.reduce((a, l) => a + +l.dur, 0) || 1, today = schIso(new Date());
+  const c = schCPM(s), L = schWork(s), W = schWeights(s), tot = L.reduce((a, l) => a + W[l.id], 0) || 1, today = schIso(new Date());
   const ti = schIdx(c.cal, today) + (c.cal[schIdx(c.cal, today)] === today ? 1 : 0); // count today as worked once it is a work day
-  const actual = L.reduce((a, l) => a + +l.dur * schActPct(l), 0) / tot, planned = schPlannedAt(s, c, ti);
+  const actual = L.reduce((a, l) => a + W[l.id] * schActPct(l, s), 0) / tot, planned = schPlannedAt(s, c, ti, W);
   const started = today >= c.start;
   // the work day on which the plan reaches today's actual: behind (positive) or ahead (negative) by that many work days
-  let at = 0; if (actual >= 99.999) at = c.finish; else { let lo = 0, hi = c.finish; while (lo < hi) { const m = (lo + hi) >> 1; if (schPlannedAt(s, c, m) < actual) lo = m + 1; else hi = m; } at = lo; }
+  let at = 0; if (actual >= 99.999) at = c.finish; else { let lo = 0, hi = c.finish; while (lo < hi) { const m = (lo + hi) >> 1; if (schPlannedAt(s, c, m, W) < actual) lo = m + 1; else hi = m; } at = lo; }
   let wd = started ? ti - at : 0; if (actual >= 99.999 && wd < 0) wd = Math.min(0, wd);
   const forecast = c.cal[Math.max(0, Math.min(c.cal.length - 1, c.finish - 1 + wd))];
   const days = Math.round((schD(c.end) - schD(forecast)) / -864e5); // calendar days later (+) or earlier (-)
   const st = !started ? "notyet" : actual >= 99.999 ? "done" : days > SCH_LATE ? "behind" : days < -SCH_LATE ? "ahead" : "ontrack";
-  const late = L.filter(l => { const x = c.n[l.id]; return schActPct(l) < 100 && (ti >= x.ef || (ti > x.es && schActPct(l) + 0.001 < (ti - x.es) / +l.dur * 100 - 10)); });
-  return { c, actual, planned, days, forecast, st, late, started, inprog: L.filter(l => schActPct(l) > 0 && schActPct(l) < 100) };
+  const late = L.filter(l => { const x = c.n[l.id], a = schActPct(l, s); return a < 100 && (ti >= x.ef || (ti > x.es && a + 0.001 < (ti - x.es) / +l.dur * 100 - 10)); });
+  return { c, actual, planned, days, forecast, st, late, started, W, inprog: L.filter(l => { const a = schActPct(l, s); return a > 0 && a < 100; }) };
 }
 const SCH_ST = { behind: ["Behind", "bad"], ontrack: ["On track", "ok"], ahead: ["Ahead", "ahead"], done: ["Completed", "ok"], notyet: ["Not started", "draft"] };
 
@@ -161,51 +179,57 @@ function schEditable(s) { if (!s || !schCan()) return false; return ["draft", "r
 function schChart(s, o) {
   o = o || {}; const c = schCPM(s), mode = o.mode || S.schedMode, edit = !!o.edit, client = !!o.client, showAct = !!o.actual && !client, canAct = !!o.canActual;
   const today = schIso(new Date()), showPct = !edit && (s.status === "approved" || o.showPct);
+  const p = S.projects.find(x => x.id === s.project_id), costs = IS("owner") && !client && !o.print && p ? schCosts(p) : null, showCost = !!costs;
   let start = schD(c.start || today), end = schD(c.end || today); end.setDate(end.getDate() + 7);
   if (mode === "week") { while (start.getDay() !== 1) start.setDate(start.getDate() - 1); }
   else { start = new Date(start.getFullYear(), start.getMonth(), 1); end = new Date(end.getFullYear(), end.getMonth() + 1, 1); }
-  const days = Math.max(7, Math.round((end - start) / 864e5)), labW = o.lab || (edit ? 380 : client ? 290 : 340);
+  const days = Math.max(7, Math.round((end - start) / 864e5));
+  const COLS = { dt: 56, days: 40, cost: 96, pct: 40, act: 64, ctl: 76 };
+  const labW = o.lab || ((client ? 200 : 210) + COLS.dt * 2 + (edit ? COLS.days + COLS.ctl : 0) + (showCost ? COLS.cost : 0) + (showPct ? COLS.pct : 0) + (canAct ? COLS.act : 0));
   const avail = Math.max(520, ((document.getElementById("view") || {}).clientWidth || 1000) - labW - (o.side ? 400 : 40));
   const ppd = o.fit ? o.fit / days : mode === "week" ? 12 : Math.max(2.2, Math.min(9, avail / days)), W = Math.round(days * ppd);
   const x = iso => Math.round((schD(iso) - start) / 864e5 * ppd);
   const cols = [];
   if (mode === "week") { const d = new Date(start); let k = 1; while (d < end) { cols.push({ l: x(schIso(d)), w: 7 * ppd, t: `W${k}`, b: schFmt(schIso(d)) }); d.setDate(d.getDate() + 7); k++; } }
   else { const d = new Date(start); while (d < end) { const nx = new Date(d.getFullYear(), d.getMonth() + 1, 1); cols.push({ l: x(schIso(d)), w: (nx - d) / 864e5 * ppd, t: d.toLocaleDateString("en-US", { month: "short", year: "numeric" }), b: "" }); d.setTime(nx); } }
-  const grid = `background-image:${cols.map(cc => `linear-gradient(#eef1f1,#eef1f1)`).join(",")};background-size:${cols.map(() => "1px 100%").join(",")};background-position:${cols.map(cc => cc.l + "px 0").join(",")};background-repeat:no-repeat`;
+  const grid = `background-image:${cols.map(() => `linear-gradient(#eef1f1,#eef1f1)`).join(",")};background-size:${cols.map(() => "1px 100%").join(",")};background-position:${cols.map(cc => cc.l + "px 0").join(",")};background-repeat:no-repeat`;
   const tdX = today >= schIso(start) && today < schIso(end) ? x(today) + ppd / 2 : null;
   const tline = tdX != null && !edit ? `<span class="sg-today" style="left:${tdX}px"></span>` : "";
   const pc = (v, late) => `<span class="sg-pc ${late ? "late" : ""}">${Math.round(v)}%</span>`;
-  const st = s.status === "approved" ? schStatus(s) : null, ti = st ? schIdx(c.cal, today) : 0;
-  const lateOf = l => st && schActPct(l) < 100 && ti > c.n[l.id].es && schActPct(l) + 0.001 < Math.min(100, (ti - c.n[l.id].es) / Math.max(1, +l.dur) * 100) - 10;
+  const st = s.status === "approved" ? schStatus(s) : null, ti = st ? schIdx(c.cal, today) : 0, Wt = st ? st.W : schWeights(s);
+  const lateOf = l => { if (!st) return false; const a = schActPct(l, s); return a < 100 && ti > c.n[l.id].es && a + 0.001 < Math.min(100, (ti - c.n[l.id].es) / Math.max(1, +l.dur) * 100) - 10; };
+  const dt = (v, b) => `<span class="sg-dt">${b ? `<b>${schFmt(v)}</b>` : schFmt(v)}</span>`;
+  const costOf = l => costs ? schLineCost(p, costs, l) : 0;
+  const money = v => v ? "₱" + Math.round(v).toLocaleString("en-US") : "";
+  const costIn = l => `<span class="sg-cost"><input type="number" min="0" step="1000" data-cost="${l.id}" value="${costOf(l) || ""}" placeholder="₱ cost" aria-label="Cost of ${esc(l.name)}"></span>`;
   let h = `<div class="sg ${o.fit ? "sg-print" : ""}" style="--lw:${labW}px;--tw:${W}px"><div class="sg-scroll"><div class="sg-in">
-    <div class="sg-row sg-head"><div class="sg-lab"><span>${client ? "Work" : "Line"}</span>${showPct ? "<span>Done</span>" : edit ? "<span>Work days</span>" : ""}</div><div class="sg-track">${cols.map(cc => `<span class="sg-col" style="left:${cc.l}px;width:${cc.w}px">${cc.t}${cc.b ? `<b>${cc.b}</b>` : ""}</span>`).join("")}${tdX != null && !edit ? `<span class="sg-ttag" style="left:${tdX}px">Today</span>` : ""}</div></div>`;
-  const stages = s.stages || [];
-  stages.forEach((sg, si) => {
+    <div class="sg-row sg-head"><div class="sg-lab"><span class="sg-nm">${client ? "Work" : "Line"}</span><span class="sg-dt">Start</span><span class="sg-dt">End</span>${edit ? `<span class="sg-days">Days</span>` : ""}${showCost ? `<span class="sg-cost">Cost</span>` : ""}${showPct ? `<span class="sg-pc">Done</span>` : ""}${canAct ? `<span class="sg-actw"></span>` : ""}${edit ? `<span class="sg-ctlw"></span>` : ""}</div><div class="sg-track">${cols.map(cc => `<span class="sg-col" style="left:${cc.l}px;width:${cc.w}px">${cc.t}${cc.b ? `<b>${cc.b}</b>` : ""}</span>`).join("")}${tdX != null && !edit ? `<span class="sg-ttag" style="left:${tdX}px">Today</span>` : ""}</div></div>`;
+  (s.stages || []).forEach((sg, si) => {
     const L = s.lines.filter(l => l.ph === sg.ph && !l.ms), Lw = L.filter(l => +l.dur > 0);
     const a = L.length ? L.map(l => c.n[l.id].start).sort()[0] : null, b = L.length ? L.map(l => c.n[l.id].end).sort().pop() : null;
-    const tot = Lw.reduce((q, l) => q + +l.dur, 0) || 1, ap = Lw.reduce((q, l) => q + +l.dur * schActPct(l), 0) / tot;
-    const pp = st ? Lw.reduce((q, l) => q + Math.max(0, Math.min(+l.dur, ti - c.n[l.id].es)), 0) / tot * 100 : 0;
-    h += `<div class="sg-row sg-stage"><div class="sg-lab"><span class="sg-nm" ${edit ? `data-a="sg-rename" data-i="${si}" title="Rename"` : ""}>${esc(sg.name)}</span>${showPct ? pc(ap, st && ap < pp - 3) : ""}${edit ? `<span class="sg-ctl"><button data-a="sg-stup" data-i="${si}" aria-label="Move stage up">↑</button><button data-a="sg-stdn" data-i="${si}" aria-label="Move stage down">↓</button><button data-a="sg-stdel" data-i="${si}" aria-label="Remove stage">✕</button></span>` : ""}</div>
+    const tot = Lw.reduce((q, l) => q + (Wt[l.id] || 0), 0) || 1, ap = Lw.reduce((q, l) => q + (Wt[l.id] || 0) * schActPct(l, s), 0) / tot;
+    const pp = st ? Lw.reduce((q, l) => q + (Wt[l.id] || 0) * Math.max(0, Math.min(+l.dur, ti - c.n[l.id].es)) / +l.dur, 0) / tot * 100 : 0;
+    const sc = costs ? L.reduce((q, l) => q + costOf(l), 0) : 0;
+    h += `<div class="sg-row sg-stage"><div class="sg-lab"><span class="sg-nm" ${edit ? `data-a="sg-rename" data-i="${si}" title="Rename"` : ""}>${esc(sg.name)}</span>${a ? dt(a, 1) + dt(b, 1) : `<span class="sg-dt"></span><span class="sg-dt"></span>`}${edit ? `<span class="sg-days"></span>` : ""}${showCost ? `<span class="sg-cost sum">${money(sc)}</span>` : ""}${showPct ? pc(ap, st && ap < pp - 3) : ""}${canAct ? `<span class="sg-actw"></span>` : ""}${edit ? `<span class="sg-ctl"><button data-a="sg-stup" data-i="${si}" aria-label="Move stage up">↑</button><button data-a="sg-stdn" data-i="${si}" aria-label="Move stage down">↓</button><button data-a="sg-stdel" data-i="${si}" aria-label="Remove stage">✕</button></span>` : ""}</div>
       <div class="sg-track" style="${grid}">${a ? `<span class="sg-sbar" style="left:${x(a)}px;width:${Math.max(4, x(b) - x(a) + ppd)}px"></span>` : ""}${tline}</div></div>`;
     L.forEach(l => {
       const n = c.n[l.id], act = l.act || {}, late = lateOf(l), on = !!act.on;
       const bar = `<span class="sg-bar ${n.crit && !client ? "crit" : ""} ${edit && l.edited ? "edited" : ""}" ${edit ? `data-bar="${l.id}"` : ""} style="left:${x(n.start)}px;width:${Math.max(ppd, x(n.end) - x(n.start) + ppd)}px" title="${esc(l.name)}: ${schFmt(n.start)} to ${schFmt(n.end)} · ${l.dur} work days${n.crit ? " · critical" : ""}">${edit ? '<i class="sg-grab"></i>' : ""}</span>`;
       const abar = showAct && act.s ? `<span class="sg-abar ${act.f ? "" : "open"}" style="left:${x(act.s)}px;width:${Math.max(ppd, x(act.f || today) - x(act.s) + ppd)}px"></span>` : "";
-      h += `<div class="sg-row ${showAct ? "tall" : ""}"><div class="sg-lab sub"><span class="sg-nm" ${edit ? `data-a="sg-line" data-id="${l.id}" title="Edit this line"` : ""}>${esc(l.name)}</span>${edit ? `<span class="small muted">${l.dur} d</span>` : ""}${showPct ? pc(schActPct(l), late) : ""}${canAct ? `<button class="sg-tog ${on ? "on" : ""}" data-a="sg-acttog" data-id="${l.id}" aria-pressed="${on}"><s></s>Actual</button>` : ""}${edit ? `<span class="sg-ctl"><button data-a="sg-up" data-id="${l.id}" aria-label="Move up">↑</button><button data-a="sg-dn" data-id="${l.id}" aria-label="Move down">↓</button><button data-a="sg-del" data-id="${l.id}" aria-label="Remove">✕</button></span>` : ""}</div>
+      h += `<div class="sg-row ${showAct ? "tall" : ""}"><div class="sg-lab sub"><span class="sg-nm" ${edit ? `data-a="sg-line" data-id="${l.id}" title="Edit this line"` : ""}>${esc(l.name)}</span>${dt(n.start)}${dt(n.end)}${edit ? `<span class="sg-days">${l.dur} d</span>` : ""}${showCost ? costIn(l) : ""}${showPct ? pc(schActPct(l, s), late) : ""}${canAct ? `<button class="sg-tog ${on ? "on" : ""}" data-a="sg-acttog" data-id="${l.id}" aria-pressed="${on}"><s></s>Actual</button>` : ""}${edit ? `<span class="sg-ctl"><button data-a="sg-up" data-id="${l.id}" aria-label="Move up">↑</button><button data-a="sg-dn" data-id="${l.id}" aria-label="Move down">↓</button><button data-a="sg-del" data-id="${l.id}" aria-label="Remove">✕</button></span>` : ""}</div>
         <div class="sg-track" style="${grid}">${bar}${abar}${tline}</div></div>`;
-      if (canAct && on) h += `<div class="sg-row sg-actrow"><div class="sg-lab sub"><label>Started <input type="date" data-act="s" data-id="${l.id}" value="${esc(act.s || "")}"></label><label>Finished <input type="date" data-act="f" data-id="${l.id}" value="${esc(act.f || "")}"></label><label>Done <input type="number" min="0" max="100" step="5" data-act="pct" data-id="${l.id}" value="${act.f ? 100 : +act.pct || 0}" style="width:58px"> %</label></div><div class="sg-track" style="${grid}">${tline}</div></div>`;
+      if (canAct && on) h += `<div class="sg-row sg-actrow"><div class="sg-lab sub"><label>Started <input type="date" data-act="s" data-id="${l.id}" value="${esc(act.s || "")}"></label><label>Finished <input type="date" data-act="f" data-id="${l.id}" value="${esc(act.f || "")}"></label><label>Done <input type="number" min="0" max="100" step="5" data-act="pct" data-id="${l.id}" value="${Math.round(schActPct(l, s))}" style="width:58px"> %</label></div><div class="sg-track" style="${grid}">${tline}</div></div>`;
     });
     if (edit) h += `<div class="sg-row sg-add"><div class="sg-lab sub"><a href="#" data-a="sg-addline" data-i="${si}">+ Add line</a></div><div class="sg-track" style="${grid}"></div></div>`;
   });
   s.lines.filter(l => l.ms).forEach(l => { const n = c.n[l.id];
-    h += `<div class="sg-row sg-ms"><div class="sg-lab"><span class="sg-nm" ${edit ? `data-a="sg-line" data-id="${l.id}"` : ""}>◆ ${esc(l.name)}</span><span class="small muted">${schFmt(n.start, true)}</span></div><div class="sg-track" style="${grid}"><span class="sg-dia" style="left:${x(n.start) + ppd / 2}px"></span><span class="sg-dl" style="left:${x(n.start)}px">${esc(l.name)} · ${schFmt(n.start)}</span>${tline}</div></div>`; });
+    h += `<div class="sg-row sg-ms"><div class="sg-lab"><span class="sg-nm" ${edit ? `data-a="sg-line" data-id="${l.id}"` : ""}>◆ ${esc(l.name)}</span>${dt(n.start, 1)}<span class="sg-dt"></span></div><div class="sg-track" style="${grid}"><span class="sg-dia" style="left:${x(n.start) + ppd / 2}px"></span><span class="sg-dl" style="left:${x(n.start)}px">${esc(l.name)} · ${schFmt(n.start)}</span>${tline}</div></div>`; });
   if (edit) h += `<div class="sg-row sg-add"><div class="sg-lab"><a href="#" data-a="sg-addstage">+ Add stage</a></div><div class="sg-track" style="${grid}"></div></div>`;
   h += `</div></div></div>`;
   h += `<div class="legend sg-legend"><span><i style="background:var(--brand)"></i>Planned</span>${client ? "" : `<span><i style="background:#0b6f6a"></i>Critical path</span>`}${showAct ? `<span><i style="background:#2b3a3a"></i>Actual, finished</span><span><i class="sg-open-i"></i>Actual, ongoing</span>` : ""}${edit ? `<span><i style="background:#fff;outline:2px dashed #111"></i>Moved by hand</span>` : `<span><i style="background:var(--red,#e0464d);width:2px"></i>Today</span>`}${showPct ? `<span><b style="color:var(--accent)">%</b> done${client ? "" : ` · <b style="color:#c0353b">%</b> behind plan`}</span>` : ""}</div>`;
   if (!o.fit) { schChart.ppd = ppd; schChart.start = schIso(start); }
   return h;
 }
-
 /* ---------- pages ---------- */
 function vSchedules() {
   if (S.schedules === null) { schLoad(); return `<div class="empty">Loading…</div>`; }
@@ -274,13 +298,18 @@ function vSchedule() {
   ${isApp ? `<div class="grid-tiles"><div class="tile"><span class="k">Planned by today</span><span class="v">${Math.round(st.planned)}%</span><span class="h">of the whole schedule</span></div>
     <div class="tile ${st.st === "behind" ? "hot" : ""}"><span class="k">Actual accomplishment</span><span class="v">${Math.round(st.actual)}%</span><span class="h">${st.started ? (st.actual >= st.planned ? `${Math.round(st.actual - st.planned)} points ahead` : `${Math.round(st.planned - st.actual)} points behind`) : "construction hasn't started"}</span></div>
     <div class="tile"><span class="k">Lines in progress</span><span class="v">${st.inprog.length}</span><span class="h">${st.inprog.map(l => esc(l.name)).slice(0, 2).join(", ") || "none"}</span></div>
-    <div class="tile"><span class="k">Turnover</span><span class="v" style="font-size:20px">${schFmt(c.end, true)}</span><span class="h">${st.started && st.forecast !== c.end ? `forecast <b class="${st.days > 0 ? "neg" : "blue"}">${schFmt(st.forecast, true)}</b> at this pace` : "as approved"}</span></div></div>` : schSummary(s, c)}
+    <div class="tile"><span class="k">Turnover</span><span class="v" style="font-size:20px">${schFmt(c.end, true)}</span><span class="h">${st.started && st.forecast !== c.end ? `forecast <b class="${st.days > 0 ? "neg" : "blue"}">${schFmt(st.forecast, true)}</b> at this pace` : "as approved"}</span></div></div>${schSummary(s, c, true)}` : schSummary(s, c)}
   <div class="sg-tool">${modeSeg}${isApp ? `<span class="small muted">Turn on <b>Actual</b> on a line to enter when the work started and finished, and how much is done. It updates the project's phase progress too.</span>` : ""}</div>
   ${schChart(s, { actual: isApp, canActual: isApp, showPct: isApp })}${history}`;
 }
-function schSummary(s, c) {
-  const L = schWork(s), cr = L.filter(l => c.n[l.id].crit);
-  return `<div class="sg-sum"><span>Construction <b>${schFmt(c.start, true)}</b> to <b>${schFmt(c.end, true)}</b></span><span><b>${c.finish}</b> work days · about <b>${Math.max(1, Math.round((schD(c.end) - schD(c.start)) / 864e5 / 30.4))}</b> months</span><span><b>${L.length}</b> lines · <b>${cr.length}</b> on the critical path</span></div>`;
+function schSummary(s, c, costOnly) {
+  const L = schWork(s), cr = L.filter(l => c.n[l.id].crit), p = S.projects.find(x => x.id === s.project_id);
+  const miss = schCan() && schEditable(s) ? schMissingItems(s) : [];
+  const costs = IS("owner") && p ? schCosts(p) : null, tot = costs ? L.reduce((a, l) => a + schLineCost(p, costs, l), 0) : 0, ctr = costs ? fin(p).constrC : 0;
+  const money = v => "₱" + Math.round(v).toLocaleString("en-US");
+  return `${miss.length ? `<div class="card sg-note" style="border-left-color:var(--brand)"><div class="row" style="justify-content:space-between"><span><b>${miss.length} checklist item${miss.length > 1 ? "s" : ""} from Projects & Phases ${miss.length > 1 ? "aren't" : "isn't"} in the schedule yet:</b> ${miss.slice(0, 4).map(m => esc(m.it.name)).join(", ")}${miss.length > 4 ? "…" : ""}</span><button class="btn sm teal" data-a="sg-addmissing">Add ${miss.length > 1 ? "them" : "it"}</button></div></div>` : ""}
+  ${costs ? `<div class="sg-sum sg-costsum"><span>Costs entered <b>${money(tot)}</b>${ctr ? ` of the construction contract <b>${money(ctr)}</b>${Math.abs(ctr - tot) >= 1 ? ` · <span class="${tot > ctr ? "neg" : "muted"}">${tot > ctr ? "over by" : "still to assign"} ${money(Math.abs(ctr - tot))}</span>` : ` · <span class="pos">matches</span>`}` : ""}</span><span class="small muted">Weights in Project Progress are worked out from these costs. Only you see the amounts.</span><button class="btn sm" data-a="sg-split">Split the construction contract</button></div>` : ""}
+  ${costOnly ? "" : `<div class="sg-sum"><span>Construction <b>${schFmt(c.start, true)}</b> to <b>${schFmt(c.end, true)}</b></span><span><b>${c.finish}</b> work days · about <b>${Math.max(1, Math.round((schD(c.end) - schD(c.start)) / 864e5 / 30.4))}</b> months</span><span><b>${L.length}</b> lines · <b>${cr.length}</b> on the critical path</span></div>`}`;
 }
 function schNewPage() {
   const projs = S.projects.filter(p => !["Proposal", "Completed", "Terminated"].includes(p.status));
@@ -311,8 +340,8 @@ function vClientSchedule() {
 /* ---------- PDF: A4 landscape, monthly chart, signatures on the last page ---------- */
 async function schPdf(s) {
   const p = schProj(s.project_id), c = schCPM(s), client = IS("client"), isApp = s.status === "approved";
-  const LAB = 270, FIT = 762, PAGE_H = 794, months = Math.max(1, Math.round((schD(c.end) - schD(c.start)) / 864e5 / 30.4));
-  const chart = schChart(s, { mode: "month", client, actual: isApp && !client, showPct: isApp, fit: FIT, lab: LAB });
+  const LAB = 372, FIT = 660, PAGE_H = 794, months = Math.max(1, Math.round((schD(c.end) - schD(c.start)) / 864e5 / 30.4));
+  const chart = schChart(s, { mode: "month", client, actual: isApp && !client, showPct: isApp, fit: FIT, lab: LAB, print: true });
   let host = document.getElementById("sch-print"); if (host) host.remove();
   host = document.createElement("div"); host.id = "sch-print"; document.body.appendChild(host);
   const tmp = document.createElement("div"); tmp.innerHTML = chart;
@@ -351,6 +380,133 @@ async function schPdf(s) {
   finally { cover.remove(); done(); }
 }
 
+/* ---------- costs per scope line -> weights (owner only; update-027) ---------- */
+S.costDraft = S.costDraft || {};
+const schCosts = p => S.costDraft[p.id] || p.scopeCosts || {};
+const schCostKey = (p, l) => schItem(p, l) ? l.ph + "/" + l.it : "line:" + l.id;
+const schLineCost = (p, costs, l) => +costs[schCostKey(p, l)] || 0;
+const SCH_SHARE = { "Mobilization": 3, "Demolition": 3, "Structural": 30, "Roofing & Masonry": 20, "MEPF Roughing": 15, "Finishing": 25, "Punchlist": 2, "Occupancy Permit": 1, "Turnover": 1 };
+// Weights from costs: an item's weight is its share of its phase's cost; a phase's weight is its share of its stage's cost.
+function schCostWeights(p, costs, plan) {
+  plan = plan || JSON.parse(JSON.stringify(p.phasePlan || {})); plan.items = plan.items || {};
+  const tp = { ...p, phasePlan: plan }, ids = allPhaseIds(tp), phaseCost = {};
+  ids.forEach(ph => { const its = plan.items[ph] || [];
+    if (its.length) { const cs = its.map(it => +costs[ph + "/" + it.id] || 0), tot = cs.reduce((a, v) => a + v, 0); if (tot > 0) its.forEach((it, i) => it.w = Math.round(cs[i] / tot * 10000) / 100); phaseCost[ph] = tot; }
+    else phaseCost[ph] = +costs[ph] || 0; });
+  const weights = { phases: {}, stages: { ...((p.phaseWeights && p.phaseWeights.stages) || {}) } };
+  ids.forEach(ph => weights.phases[ph] = wPhase(p, ph));
+  planOf(tp).forEach(st => { const tot = st.ids.reduce((a, ph) => a + (phaseCost[ph] || 0), 0); if (tot > 0) st.ids.forEach(ph => weights.phases[ph] = Math.round((phaseCost[ph] || 0) / tot * 10000) / 100); });
+  JOURNEY.forEach(st => { if (weights.stages[st.name] == null) weights.stages[st.name] = wStage(p, st.name); });
+  plan.costWeights = Object.values(phaseCost).some(v => v > 0);
+  return { plan, weights };
+}
+let SCH_COST_T = null;
+async function schSaveCosts(pid) {
+  const p = S.projects.find(x => x.id === pid); if (!p || !IS("owner")) return;
+  const costs = schCosts(p), cw = schCostWeights(p, costs);
+  const d = { ...p, phasePlan: cw.plan, phaseWeights: cw.weights, scopeCosts: costs, updatedAt: new Date().toISOString() }; delete d.id; Object.assign(d, derive(d));
+  if (await write("projects/" + pid, d)) { delete S.costDraft[pid]; toast("Cost saved · weights updated"); }
+}
+function schSplitContract(s) {
+  const p = S.projects.find(x => x.id === s.project_id), total = p ? fin(p).constrC : 0; if (!total) { toast("Enter the construction contract on the project first."); return; }
+  const L = schWork(s), phs = [...new Set(L.map(l => l.ph))], share = {}; phs.forEach(ph => share[ph] = SCH_SHARE[ph] != null ? SCH_SHARE[ph] : 5);
+  const sTot = phs.reduce((a, ph) => a + share[ph], 0) || 1, costs = { ...schCosts(p) };
+  phs.forEach(ph => { const its = L.filter(l => l.ph === ph), dTot = its.reduce((a, l) => a + +l.dur, 0) || 1, pc = total * share[ph] / sTot;
+    its.forEach(l => costs[schCostKey(p, l)] = Math.round(pc * +l.dur / dTot / 100) * 100); });
+  const keys = L.map(l => schCostKey(p, l)), diff = total - keys.reduce((a, k) => a + (+costs[k] || 0), 0); // rounding: the biggest line takes the difference
+  if (diff && keys.length) { const big = keys.reduce((m, k) => (+costs[k] || 0) > (+costs[m] || 0) ? k : m, keys[0]); costs[big] = Math.round(((+costs[big] || 0) + diff) * 100) / 100; }
+  S.costDraft[p.id] = costs; return schSaveCosts(p.id);
+}
+
+/* ---------- the schedule and the project's phases share the same contents (owner) ---------- */
+// New lines become checklist items, new stages become phases in the Construction Phase, renamed lines rename their item.
+function schSyncContents(s) {
+  const p = S.projects.find(x => x.id === s.project_id); if (!p || !IS("owner")) return null;
+  const plan = JSON.parse(JSON.stringify(p.phasePlan || {})); plan.items = plan.items || {}; plan.names = plan.names || {};
+  const order = plan.order ? JSON.parse(JSON.stringify(plan.order)) : Object.fromEntries(planOf(p).map(st => [st.name, st.ids.slice()]));
+  const ids0 = allPhaseIds(p), d0 = derive(p), pp = p.phaseProgress ? { ...p.phaseProgress } : Object.fromEntries(ids0.map((x, i) => [x, i < ids0.indexOf(d0.phase) ? 100 : 0]));
+  const costs = { ...schCosts(p) }; let changed = false, newOrder = false;
+  (s.stages || []).forEach(st => {
+    if (!ids0.includes(st.ph)) { (order["Construction Phase"] = order["Construction Phase"] || []).push(st.ph); plan.names[st.ph] = st.name; pp[st.ph] = 0; newOrder = changed = true; }
+    else if (st.name !== phaseName(p, st.ph)) { plan.names[st.ph] = st.name; changed = true; } });
+  const touched = new Set();
+  schWork(s).forEach(l => {
+    const its = plan.items[l.ph] = plan.items[l.ph] || [], had = (itemsOf(p, l.ph) || []).length > 0, it = l.it && its.find(x => x.id === l.it);
+    if (it) { if (it.name !== l.name) { it.name = l.name; changed = true; } return; }
+    const nid = "s" + schUid(); its.push({ id: nid, name: l.name, w: 0 }); touched.add(l.ph);
+    pp[l.ph + "/" + nid] = had ? 0 : (+pp[l.ph] || 0); // a phase getting its first items keeps its % on them
+    if (costs["line:" + l.id] != null) { costs[l.ph + "/" + nid] = costs["line:" + l.id]; delete costs["line:" + l.id]; }
+    l.it = nid; changed = true; });
+  (s._rm || []).forEach(k => { const [ph, iid] = k.split("/"); if (plan.items[ph]) plan.items[ph] = plan.items[ph].filter(x => x.id !== iid); delete pp[k]; delete costs[k]; touched.add(ph); changed = true; });
+  delete s._rm;
+  if (!changed) return null;
+  touched.forEach(ph => { const its = plan.items[ph] || []; if (!its.length) { delete plan.items[ph]; return; } const n = its.length, w = Math.floor(100 / n); its.forEach((x, i) => x.w = i === n - 1 ? 100 - w * (n - 1) : w); });
+  if (newOrder || plan.order) plan.order = order;
+  const cw = schCostWeights({ ...p, phasePlan: plan }, costs, plan);
+  const d = { ...p, phasePlan: cw.plan, phaseWeights: cw.plan.costWeights ? cw.weights : p.phaseWeights, phaseProgress: pp, scopeCosts: costs, updatedAt: new Date().toISOString() };
+  ids0.concat(Object.values(order).flat()).forEach(ph => { if ((d.phasePlan.items || {})[ph] && d.phasePlan.items[ph].length) pp[ph] = phasePct(d, ph); });
+  delete d.id; Object.assign(d, derive(d)); S.costDraft[p.id] = costs; return d;
+}
+const schMissingItems = s => { const p = S.projects.find(x => x.id === s.project_id); if (!p) return [];
+  const linked = new Set(s.lines.filter(l => l.it).map(l => l.ph + "/" + l.it));
+  return (s.stages || []).flatMap(st => itemsOf(p, st.ph).filter(it => !linked.has(st.ph + "/" + it.id)).map(it => ({ ph: st.ph, it }))); };
+
+/* ---------- reading a new line's name: stage, work days and links ---------- */
+const SCH_KB = [
+  [/septic|poso negro|catch ?basin|drain|manhole|sewer|cistern|underground|water tank|soak ?pit/i, "underground works", "Structural", 8, [["Excavation and footings", "SS", 5]], ["Punchlist works"]],
+  [/soil poison|termite|backfill|compaction|gravel bed/i, "earthworks", "Structural", 4, [["Excavation and footings", "SS", 3]], []],
+  [/slab on (grade|fill)|ground slab|flooring slab|sahig/i, "slab on grade", "Structural", 6, [["Excavation and footings", "FS", 0]], ["CHB laying"]],
+  [/footing|column|beam|slab|stair|buhos|concrete|rebar|formwork/i, "structural concrete", "Structural", 12, [["Excavation and footings", "SS", 8]], []],
+  [/water ?proof/i, "waterproofing", "Roofing & Masonry", 6, [["Beams and slabs", "FS", 0]], ["Tile works"]],
+  [/firewall|fire wall/i, "firewall", "Roofing & Masonry", 10, [["Columns", "SS", 10]], []],
+  [/gutter|fascia|flashing|downspout|ridge roll|eave/i, "roof accessories", "Roofing & Masonry", 5, [["Roofing installation", "SS", 3]], ["Ceiling works"]],
+  [/roof|truss|purlin|bubong|yero|sheet/i, "roofing", "Roofing & Masonry", 10, [["Roof framing", "FS", 0]], []],
+  [/chb|hollow ?block|masonry|plaster|wall/i, "masonry", "Roofing & Masonry", 15, [["Columns", "SS", 12]], []],
+  [/fire ?(protection|alarm)|sprinkler|fdas/i, "fire protection", "MEPF Roughing", 12, [["CHB laying", "SS", 10]], ["Ceiling works"]],
+  [/conduit|rough|sleeve/i, "MEPF rough-ins", "MEPF Roughing", 15, [["CHB laying", "SS", 5]], ["Ceiling works"]],
+  [/skim ?coat|putty|wall finish/i, "wall finishing", "Finishing", 10, [["Plastering", "FS", 0]], ["Painting"]],
+  [/ceiling|kisame|gypsum/i, "ceiling", "Finishing", 12, [["Roofing installation", "FS", 0]], []],
+  [/tile|granite|vinyl|flooring|floor finish/i, "floor and wall finishes", "Finishing", 12, [["Plastering", "FS", 0]], []],
+  [/paint|pintura|coating/i, "painting", "Finishing", 12, [["Ceiling works", "SS", 8]], []],
+  [/cabinet|counter ?top|kitchen|closet|wardrobe/i, "built-ins", "Finishing", 10, [["Tile works", "FS", 0]], ["Punchlist works"]],
+  [/toilet|lavator|faucet|sink|shower|plumbing fixture|water closet|bidet/i, "plumbing fixtures", "Finishing", 6, [["Tile works", "FS", 0]], ["Punchlist works"]],
+  [/solar|cctv|aircon|air ?con|split type|generator|pump|intercom|lighting fixture|light fixture|switch|outlet/i, "equipment and fixtures", "Finishing", 5, [["Ceiling works", "FS", 0], ["Painting", "SS", 10]], ["Punchlist works"]],
+  [/rail|grill|steel works|metal works|gate|fence|bakod/i, "metal works, fence and gate", "Finishing", 10, [["Painting", "SS", 5]], ["Punchlist works"]],
+  [/door|window|glass|jalousie|screen/i, "doors and windows", "Finishing", 8, [["Painting", "SS", 5]], ["Punchlist works"]],
+  [/landscap|garden|hardscape|paving|driveway|garage|pathway|lawn/i, "landscape and outside works", "Finishing", 12, [["Painting", "SS", 5]], ["Punchlist works"]],
+  [/test|commission|energiz|meralco|water connection/i, "testing and connections", "Punchlist", 4, [["Fixtures and accessories", "FS", 0]], ["Turnover inspection"]],
+  [/clean|punch|touch ?up|repair/i, "punchlist", "Punchlist", 5, [["Painting", "FS", 0]], ["Turnover inspection"]],
+  [/demoli|hauling|removal|dismantl/i, "demolition", "Demolition", 5, [["Temporary facilities", "FS", 0]], ["Excavation and footings"]],
+  [/mobiliz|temporary|site prep|clearing|layout|staking|bunkhouse|fencing/i, "site preparation", "Mobilization", 4, [["Site clearing", "SS", 0]], []],
+  [/turnover|as.?built|warrant|manual|keys/i, "turnover documents", "Turnover", 3, [["Punchlist works", "SS", 0]], []]];
+function schFindLine(s, name, not) { const n = name.toLowerCase(); return s.lines.find(l => !l.ms && l.id !== not && l.name.toLowerCase() === n) || s.lines.find(l => !l.ms && l.id !== not && (l.name.toLowerCase().includes(n) || n.includes(l.name.toLowerCase()))); }
+function schSuggest(s, name, si, forcePh) {
+  const k = (s.criteria && +s.criteria.k) || 1.3, kb = SCH_KB.find(r => r[0].test(name || "")), stOf = ph => (s.stages || []).find(st => st.ph === ph);
+  let ph = forcePh || (kb && stOf(kb[2]) ? kb[2] : null), deps = [], before = [];
+  if (kb) { deps = kb[4].map(([n, t, lag]) => { const r = schFindLine(s, n); return r ? { id: r.id, t, lag: Math.round(lag * k) } : null; }).filter(Boolean);
+    before = kb[5].map(n => schFindLine(s, n)).filter(Boolean).map(r => r.id); }
+  if (!ph) ph = deps.length ? s.lines.find(l => l.id === deps[0].id).ph : ((s.stages || [])[si] || (s.stages || [])[0] || {}).ph;
+  if (!deps.length) { const prev = s.lines.filter(l => l.ph === ph && !l.ms).pop() || s.lines.filter(l => !l.ms).pop(); if (prev) deps = [{ id: prev.id, t: "FS", lag: 0 }]; }
+  const st = (s.criteria && +s.criteria.storeys) || 1, base = kb ? kb[3] * (kb[2] === "Structural" ? 1 + 0.35 * (st - 1) : 1) : 5 / k;
+  const line = { id: schUid(), ph, it: null, name: (name || "").trim(), dur: Math.max(1, Math.round(base * k)), deps, pin: null, ms: false, edited: true, act: null };
+  // what it does to the dates
+  const c0 = schCPM(s), trial = { ...s, lines: s.lines.concat([line]).map(l => before.includes(l.id) ? { ...l, deps: (l.deps || []).concat([{ id: line.id, t: "FS", lag: 0 }]) } : l) }, c1 = schCPM(trial);
+  return { line, before, label: kb ? kb[1] : "", matched: !!kb, start: c1.n[line.id].start, end: c1.n[line.id].end, float: c1.n[line.id].tf, shift: c1.finish - c0.finish, newEnd: c1.end };
+}
+function schSuggestHtml(s, sug) {
+  const nm = id => esc((s.lines.find(l => l.id === id) || {}).name || ""), stName = ((s.stages || []).find(st => st.ph === sug.line.ph) || {}).name || "";
+  const dep = d => `${d.lag ? `${Math.abs(d.lag)} work day${Math.abs(d.lag) > 1 ? "s" : ""} ${d.lag > 0 ? "after" : "before"}` : "right after"} ${nm(d.id)} ${d.t === "SS" ? "starts" : "finishes"}`;
+  return `<b>Suggested by the portal</b><p class="small" style="margin:6px 0 8px">${sug.matched ? `Read as <b>${esc(sug.label)}</b>.` : `Not recognized, so it follows the line before it. Check the details with Adjust myself.`}</p>
+    <div class="sg-kv"><span>Stage</span><b>${esc(stName)}</b><span>Work days</span><b>${sug.line.dur}${s.criteria && s.criteria.area ? ` (for ${s.criteria.area} sqm)` : ""}</b>
+    <span>Starts</span><b>${sug.line.deps.map(dep).join("; ") || "at construction start"}</b>${sug.before.length ? `<span>Must finish before</span><b>${sug.before.map(nm).join(", ")}</b>` : ""}
+    <span>Dates</span><b>${schFmt(sug.start, true)} to ${schFmt(sug.end, true)}</b><span>Turnover</span><b class="${sug.shift > 0 ? "neg" : ""}">${sug.shift > 0 ? `moves ${sug.shift} work day${sug.shift > 1 ? "s" : ""} later, to ${schFmt(sug.newEnd, true)}` : `no change${sug.float > 0 ? ` (${sug.float} days of float)` : ""}`}</b></div>`;
+}
+function schInsertLine(l, before) {
+  const lastIn = SD.lines.map((x, k) => [x, k]).filter(([x]) => x.ph === l.ph && !x.ms).pop(), at = lastIn ? lastIn[1] + 1 : SD.lines.findIndex(x => x.ms);
+  SD.lines.splice(at < 0 ? SD.lines.length : at, 0, l);
+  (before || []).forEach(id => { const b = SD.lines.find(x => x.id === id); if (b && !b.deps.some(d => d.id === l.id)) b.deps.push({ id: l.id, t: "FS", lag: 0 }); });
+}
+
 /* ---------- editing ---------- */
 function schReadCrit() {
   if (!SD) return; const g = id => (document.getElementById(id) || {}).value, c = SD.criteria = SD.criteria || {};
@@ -364,53 +520,70 @@ function schLineForm(l, si) {
   S.sgEdit = { line: JSON.parse(JSON.stringify(l)), isNew };
   const depRow = (d, i) => `<div class="row sg-dep" data-i="${i}">Starts <input type="number" step="1" data-dk="lag" value="${+d.lag || 0}" style="width:64px"> work days after <select data-dk="id">${others.map(o => `<option value="${o.id}" ${o.id === d.id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select>
     <select data-dk="t"><option value="FS" ${d.t !== "SS" ? "selected" : ""}>finishes</option><option value="SS" ${d.t === "SS" ? "selected" : ""}>starts</option></select><button type="button" class="btn sm" data-a="sg-deprm" data-i="${i}" aria-label="Remove link">✕</button></div>`;
+  S.sgEdit.si = si;
   openModal(`<h2>${isNew ? "Add line" : l.ms ? "Edit milestone" : "Edit line"}</h2>
-    <div class="fg"><label class="f wide" for="sl-name">Name<input id="sl-name" value="${esc(l.name)}" placeholder="e.g. Septic tank"></label>
+    ${isNew ? `<label class="f" for="sl-name">Name<input id="sl-name" value="" placeholder="e.g. Septic tank, waterproofing, kitchen cabinets" autocomplete="off"></label>
+    <div class="sg-sugbox" id="sl-sug"><p class="small muted" style="margin:0">Type the work. The portal suggests its stage, work days and links.</p></div>
+    <div class="row end" id="sl-sugbtn"><div><button class="btn" data-a="sg-sugadj">Adjust myself</button></div><div class="row"><button class="btn" data-a="close">Cancel</button><button class="btn primary" data-a="sg-sugadd">Add with suggestion</button></div></div>
+    <div id="sl-detail" hidden>` : ""}
+    <div class="fg">${isNew ? "" : `<label class="f wide" for="sl-name">Name<input id="sl-name" value="${esc(l.name)}" placeholder="e.g. Septic tank"></label>`}
       ${l.ms ? "" : `<label class="f" for="sl-stage">Stage<select id="sl-stage">${s.stages.map(st => `<option value="${esc(st.ph)}" ${st.ph === l.ph ? "selected" : ""}>${esc(st.name)}</option>`).join("")}</select></label>
       <label class="f" for="sl-dur">Work days<input id="sl-dur" type="number" min="1" step="1" value="${+l.dur || 1}"></label>`}
       <label class="f" for="sl-pin">Start<select id="sl-pinmode"><option value="">As early as its links allow</option><option value="pin" ${l.pin ? "selected" : ""}>Not before a date</option></select><input id="sl-pin" type="date" value="${esc(l.pin || (c.n[l.id] || {}).start || "")}" ${l.pin ? "" : "hidden"}></label></div>
     <div class="sec">Links (critical path) <span class="small muted" style="font-weight:400;text-transform:none;letter-spacing:0">a negative number, or "starts", lets works overlap</span></div>
     <div id="sl-deps">${(l.deps || []).map(depRow).join("") || `<p class="small muted" style="margin:0">No links: it starts at construction start${l.pin ? " or on its date" : ""}.</p>`}</div>
     <button type="button" class="btn sm" data-a="sg-depadd" style="align-self:flex-start">+ Add link</button>
-    <div class="row end"><div>${!isNew ? `<button class="btn danger" data-a="sg-linedel" data-id="${l.id}">Remove line</button>` : ""}</div><div class="row"><button class="btn" data-a="close">Cancel</button><button class="btn primary" data-a="sg-linesave">Save line</button></div></div>`);
+    <div class="row end"><div>${!isNew ? `<button class="btn danger" data-a="sg-linedel" data-id="${l.id}">Remove line</button>` : ""}</div><div class="row"><button class="btn" data-a="close">Cancel</button><button class="btn primary" data-a="sg-linesave">Save line</button></div></div>${isNew ? "</div>" : ""}`);
   schLineForm.depRow = depRow;
 }
 function schReadLineForm() {
   const e = S.sgEdit; if (!e) return null; const l = e.line, g = id => document.getElementById(id);
-  l.name = g("sl-name").value.trim() || "Untitled"; if (g("sl-stage")) l.ph = g("sl-stage").value; if (g("sl-dur")) l.dur = Math.max(1, Math.round(+g("sl-dur").value || 1));
+  l.name = (g("sl-name").value || "").trim() || "Untitled"; if (g("sl-stage")) l.ph = g("sl-stage").value; if (g("sl-dur")) l.dur = Math.max(1, Math.round(+g("sl-dur").value || 1));
   l.pin = g("sl-pinmode").value === "pin" && g("sl-pin").value ? g("sl-pin").value : null;
   l.deps = [...document.querySelectorAll("#sl-deps .sg-dep")].map(r => ({ id: r.querySelector('[data-dk="id"]').value, t: r.querySelector('[data-dk="t"]').value, lag: Math.round(+r.querySelector('[data-dk="lag"]').value || 0) })).filter(d => d.id && d.id !== l.id);
   return l;
 }
 async function schSave(status, extra) {
   schReadCrit(); const s = SD; if (!s) return null;
+  if (IS("owner")) { const d = schSyncContents(s); if (d) { if (!(await write("projects/" + s.project_id, d))) throw new Error("Couldn't update the project's phases"); delete S.costDraft[s.project_id]; } }
   const body = { criteria: s.criteria, stages: s.stages, lines: s.lines, ...(status ? { status } : {}), ...(extra || {}) };
   const r = await sb.from("schedules").update(body).eq("id", s.id).select().single();
   if (r.error) throw r.error;
   const i = S.schedules.findIndex(x => x.id === s.id); if (i >= 0) S.schedules[i] = r.data; SD = JSON.parse(JSON.stringify(r.data)); SD_DIRTY = false; return r.data;
 }
-// actual progress -> the project's phase progress (items by their own %, phases without items by their lines)
-async function schSyncProgress(s) {
+// actual progress -> the project's phase progress (the item tied to the line; a phase without items from its lines)
+const schActOwn = l => { const a = l.act || {}; return a.f ? 100 : Math.max(0, Math.min(100, +a.pct || 0)); };
+async function schSyncProgress(s, lineId) {
   const p = S.projects.find(x => x.id === s.project_id); if (!p) return;
   const d0 = derive(p), ids = allPhaseIds(p), pp = p.phaseProgress ? { ...p.phaseProgress } : Object.fromEntries(ids.map((x, i) => [x, i < ids.indexOf(d0.phase) ? 100 : 0]));
-  let changed = false;
-  const work = schWork(s).filter(l => ids.includes(l.ph));
-  work.filter(l => l.it && itemsOf(p, l.ph).some(it => it.id === l.it)).forEach(l => { const k = l.ph + "/" + l.it, v = Math.round(schActPct(l)); if (+pp[k] !== v) { pp[k] = v; changed = true; } });
-  [...new Set(work.map(l => l.ph))].forEach(ph => {
-    if (itemsOf(p, ph).length) { const v = phasePct({ ...p, phaseProgress: pp }, ph); if (+pp[ph] !== v) { pp[ph] = v; changed = true; } return; }
-    const L = work.filter(l => l.ph === ph), tot = L.reduce((a, l) => a + +l.dur, 0) || 1, v = Math.round(L.reduce((a, l) => a + +l.dur * schActPct(l), 0) / tot);
-    if (+pp[ph] !== v) { pp[ph] = v; changed = true; } });
-  if (!changed) return;
+  const l = s.lines.find(x => x.id === lineId); if (!l || !ids.includes(l.ph)) return;
+  const v = Math.round(schActOwn(l));
+  if (schItem(p, l)) { pp[l.ph + "/" + l.it] = v; pp[l.ph] = phasePct({ ...p, phaseProgress: pp }, l.ph); }
+  else if (!itemsOf(p, l.ph).length) { const L = schWork(s).filter(x => x.ph === l.ph), tot = L.reduce((a, x) => a + +x.dur, 0) || 1; pp[l.ph] = Math.round(L.reduce((a, x) => a + +x.dur * schActOwn(x), 0) / tot); }
+  else return;
   const d = { ...p, phaseProgress: pp, updatedAt: new Date().toISOString() }; delete d.id; Object.assign(d, derive(d));
   await write("projects/" + p.id, d);
 }
 let SCH_ACT_T = null;
-async function schSaveActual(s) {
+async function schSaveActual(s, lineId, pctChanged) {
   const r = await sb.from("schedules").update({ lines: s.lines }).eq("id", s.id).select().single();
   if (r.error) { toast(friendly(r.error)); return; }
   const i = S.schedules.findIndex(x => x.id === s.id); if (i >= 0) S.schedules[i] = r.data;
-  try { await schSyncProgress(r.data); } catch (e) { console.warn(e); }
+  if (pctChanged) { try { await schSyncProgress(r.data, lineId); } catch (e) { console.warn(e); } }
   render(); toast("Actual progress saved");
+}
+// Project Progress page -> the approved schedule: the first time an item moves it is "started" today, at 100% "finished" today.
+async function schOnProgress(pid, ph, itemId, val) {
+  if (!S.schedules) return; const s = schApproved(pid); if (!s) return;
+  const p = S.projects.find(x => x.id === pid);
+  const l = s.lines.find(x => !x.ms && x.ph === ph && (itemId ? x.it === itemId : (!itemsOf(p, ph).length && s.lines.filter(y => y.ph === ph && !y.ms).length === 1))); if (!l) return;
+  const a = l.act = { ...(l.act || {}) }, t = schIso(new Date()); let ch = false;
+  if (+val > 0 && !a.s) { a.s = t; a.on = true; ch = true; }
+  if (+val >= 100 && !a.f) { a.f = t; ch = true; } if (+val < 100 && a.f) { a.f = ""; ch = true; }
+  if (+a.pct !== +val) { a.pct = +val; ch = true; }
+  if (!ch) return;
+  const r = await sb.from("schedules").update({ lines: s.lines }).eq("id", s.id).select().single();
+  if (!r.error) { const i = S.schedules.findIndex(x => x.id === s.id); if (i >= 0) S.schedules[i] = r.data; }
 }
 
 /* ---------- actions ---------- */
@@ -462,8 +635,21 @@ document.addEventListener("click", async e => {
       const same = SD.lines.map((l, k) => [l, k]).filter(([l]) => l.ph === me.ph && !l.ms).map(([, k]) => k), pos = same.indexOf(i), j = same[a === "sg-up" ? pos - 1 : pos + 1];
       if (j == null) return; [SD.lines[i], SD.lines[j]] = [SD.lines[j], SD.lines[i]]; schDirty(); render(); }
     else if (a === "sg-del") { const l = SD.lines.find(x => x.id === id); if (!el.dataset.armed) { el.dataset.armed = 1; el.textContent = "?"; el.title = "Click again to remove"; return; }
+      if (IS("owner") && schItem(schProj(SD.project_id), l) && confirm(`Also remove "${l.name}" from the project's checklist in Projects & Phases? Its progress will be removed too.\n\nOK = remove from both · Cancel = remove from the schedule only`)) (SD._rm = SD._rm || []).push(l.ph + "/" + l.it);
       SD.lines.forEach(x => { if (x.deps.some(d => d.id === id)) x.deps = x.deps.filter(d => d.id !== id).concat(x.deps.some(d => d.id !== id) ? [] : (l.deps || [])); });
       SD.lines = SD.lines.filter(x => x.id !== id); schDirty(); render(); }
+    else if (a === "sg-sugadd" || a === "sg-sugadj") {
+      const nm = (document.getElementById("sl-name").value || "").trim(); if (!nm) { toast("Type the name of the work first."); return; }
+      const sug = schSuggest(SD, nm, S.sgEdit.si);
+      if (a === "sg-sugadd") { schInsertLine(sug.line, sug.before); closeModal(); S.sgEdit = null; schDirty(); render(); toast(`${nm} added: ${schFmt(sug.start)} to ${schFmt(sug.end)}`); return; }
+      S.sgEdit.line = { ...sug.line }; S.sgEdit.before = sug.before;
+      const g = id => document.getElementById(id); if (g("sl-stage")) g("sl-stage").value = sug.line.ph; if (g("sl-dur")) g("sl-dur").value = sug.line.dur;
+      g("sl-deps").innerHTML = sug.line.deps.map(schLineForm.depRow).join("") || `<p class="small muted" style="margin:0">No links.</p>`;
+      g("sl-detail").hidden = false; g("sl-sugbtn").hidden = true;
+      if (sug.before.length) g("sl-detail").insertAdjacentHTML("afterbegin", `<p class="small muted" style="margin:0 0 6px">Also: ${sug.before.map(id => esc((SD.lines.find(x => x.id === id) || {}).name)).join(", ")} will start after this line.</p>`);
+    }
+    else if (a === "sg-addmissing") { schReadCrit(); const miss = schMissingItems(SD); miss.forEach(m => { const sug = schSuggest(SD, m.it.name, 0, m.ph); sug.line.it = m.it.id; schInsertLine(sug.line, sug.before); }); schDirty(); render(); toast(`${miss.length} item${miss.length > 1 ? "s" : ""} added to the schedule`); }
+    else if (a === "sg-split") { const s = SD && SD.id === S.schedId ? SD : schOf(S.schedId); const p = schProj(s.project_id); if (Object.keys(schCosts(p)).length && !el.dataset.armed) { el.dataset.armed = 1; el.textContent = "Replace the costs? Click again"; return; } el.disabled = true; await schSplitContract(s); render(); }
     else if (a === "sg-addline") { schReadCrit(); schLineForm(null, +el.dataset.i); }
     else if (a === "sg-line") { schReadCrit(); schLineForm(SD.lines.find(l => l.id === id)); }
     else if (a === "sg-depadd") { const box = document.getElementById("sl-deps"), l = schReadLineForm(), others = SD.lines.filter(x => x.id !== l.id && !x.ms); if (!others.length) return;
@@ -471,13 +657,14 @@ document.addEventListener("click", async e => {
       l.deps.push({ id: above.id, t: "FS", lag: 0 }); box.innerHTML = l.deps.map(schLineForm.depRow).join(""); }
     else if (a === "sg-deprm") { const l = schReadLineForm(); l.deps.splice(+el.dataset.i, 1); document.getElementById("sl-deps").innerHTML = l.deps.map(schLineForm.depRow).join("") || `<p class="small muted" style="margin:0">No links.</p>`; }
     else if (a === "sg-linesave") { const l = schReadLineForm(); l.edited = true; const i = SD.lines.findIndex(x => x.id === l.id);
-      if (i >= 0) SD.lines[i] = l; else { const lastIn = SD.lines.map((x, k) => [x, k]).filter(([x]) => x.ph === l.ph && !x.ms).pop(); const at = lastIn ? lastIn[1] + 1 : SD.lines.findIndex(x => x.ms); SD.lines.splice(at < 0 ? SD.lines.length : at, 0, l); }
+      if (i >= 0) SD.lines[i] = l; else schInsertLine(l, S.sgEdit.before);
       if (schCPM(SD).loops) toast("One of the links loops back to this line, so it is ignored. Check the links.");
       closeModal(); S.sgEdit = null; schDirty(); render(); }
-    else if (a === "sg-linedel") { closeModal(); const fake = document.createElement("button"); fake.dataset.armed = 1; const l = SD.lines.find(x => x.id === id);
+    else if (a === "sg-linedel") { closeModal(); const l = SD.lines.find(x => x.id === id);
+      if (IS("owner") && schItem(schProj(SD.project_id), l) && confirm(`Also remove "${l.name}" from the project's checklist in Projects & Phases?\n\nOK = remove from both · Cancel = remove from the schedule only`)) (SD._rm = SD._rm || []).push(l.ph + "/" + l.it);
       SD.lines.forEach(x => { if (x.deps.some(d => d.id === id)) x.deps = x.deps.filter(d => d.id !== id).concat(x.deps.some(d => d.id !== id) ? [] : (l.deps || [])); }); SD.lines = SD.lines.filter(x => x.id !== id); schDirty(); render(); }
     // actual progress (approved schedules)
-    else if (a === "sg-acttog") { const s = schOf(S.schedId), l = s.lines.find(x => x.id === id); l.act = { ...(l.act || {}), on: !(l.act && l.act.on) }; render(); if (!l.act.on && !l.act.s && !l.act.pct) return; await schSaveActual(s); }
+    else if (a === "sg-acttog") { const s = schOf(S.schedId), l = s.lines.find(x => x.id === id); l.act = { ...(l.act || {}), on: !(l.act && l.act.on) }; render(); if (!l.act.on && !l.act.s && !l.act.pct) return; await schSaveActual(s, id, false); }
     // client
     else if (a === "sg-capprove" || a === "sg-cchanges") {
       const s = (S.schedules || []).find(x => x.status === "client" && (!S.schedId || x.id === S.schedId)) || (S.schedules || []).find(x => x.status === "client"); if (!s) return;
@@ -490,15 +677,25 @@ document.addEventListener("click", async e => {
     }
   } catch (err) { toast(friendly(err)); el.disabled = false; }
 });
+document.addEventListener("input", e => {
+  const t = e.target;
+  if (t.id === "sl-name" && document.getElementById("sl-sug") && SD) { const nm = t.value.trim(), box = document.getElementById("sl-sug");
+    box.innerHTML = nm.length < 3 ? `<p class="small muted" style="margin:0">Type the work. The portal suggests its stage, work days and links.</p>` : schSuggestHtml(SD, schSuggest(SD, nm, S.sgEdit && S.sgEdit.si)); }
+  if (t.dataset && t.dataset.cost && IS("owner")) { const s = SD && SD.id === S.schedId ? SD : schOf(S.schedId); const p = schProj(s.project_id), l = s.lines.find(x => x.id === t.dataset.cost); if (!l) return;
+    const costs = S.costDraft[p.id] = { ...schCosts(p) }; const v = Math.max(0, +t.value || 0); if (v) costs[schCostKey(p, l)] = v; else delete costs[schCostKey(p, l)];
+    clearTimeout(SCH_COST_T); SCH_COST_T = setTimeout(() => { if (schItem(p, l) || !schEditable(s)) schSaveCosts(p.id); }, 900); }
+});
 document.addEventListener("change", e => {
   const t = e.target;
+  if (t.dataset && t.dataset.cost) { render(); return; }
   if (t.id === "sl-pinmode") { const pin = document.getElementById("sl-pin"); if (pin) pin.hidden = t.value !== "pin"; return; }
   if (SD && t.closest && t.closest(".sg-crit")) { schReadCrit(); schDirty(); if (t.id === "sg-area" || t.id === "sg-storeys") render(); return; }
   if (t.dataset && t.dataset.act) { // actual started / finished / % done
     const s = schOf(S.schedId); if (!s) return; const l = s.lines.find(x => x.id === t.dataset.id); if (!l) return; const a = l.act = { ...(l.act || {}), on: true };
     if (t.dataset.act === "pct") { a.pct = Math.max(0, Math.min(100, Math.round(+t.value || 0))); if (a.pct >= 100 && !a.f) a.f = schIso(new Date()); if (a.pct < 100) a.f = ""; if (a.pct > 0 && !a.s) a.s = schIso(new Date()); }
     else { a[t.dataset.act] = t.value || ""; if (t.dataset.act === "f" && a.f) { a.pct = 100; if (!a.s) a.s = a.f; } if (t.dataset.act === "f" && !a.f && +a.pct >= 100) a.pct = 90; }
-    clearTimeout(SCH_ACT_T); SCH_ACT_T = setTimeout(() => schSaveActual(s), 150);
+    const pctChanged = t.dataset.act === "pct" || t.dataset.act === "f";
+    clearTimeout(SCH_ACT_T); SCH_ACT_T = setTimeout(() => schSaveActual(s, l.id, pctChanged), 150);
   }
 });
 // drag a bar to move it, or its right end to change the work days

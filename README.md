@@ -53,6 +53,7 @@ When the portal gets new features, run the matching update file once in the SQL 
 | `supabase/update-024.sql` | Discounts on proposals, contracts, payment requests and progress billings |
 | `supabase/update-025.sql` | Clients see their contract discounts |
 | `supabase/update-026.sql` | Construction schedules (Gantt) and email notifications (see EMAIL-SETUP.md) |
+| `supabase/update-027.sql` | A cost for each scope line; weights worked out from the costs |
 
 Update files are safe to run again if you're not sure whether you already ran one.
 

@@ -864,7 +864,7 @@ document.addEventListener("change", async e => {
     if (item) pp[ph] = phasePct({ ...p, phaseProgress: pp }, ph); // keep the phase figure in step with its items
     const d = { ...p, phaseProgress: pp, updatedAt: new Date().toISOString() }; delete d.id; Object.assign(d, derive(d));
     const what = item ? ((itemsOf(p, ph).find(x => x.id === item) || {}).name || "Item") : phaseName(p, ph);
-    if (await write("projects/" + pid, d)) toast((() => { const q2 = S.projects.find(x => x.id === pid) || p, cs = currentStage(q2); return `${what} set to ${val}%. ${cs.name} is ${cs.pct}% done.`; })()); return; }
+    if (await write("projects/" + pid, d)) { toast((() => { const q2 = S.projects.find(x => x.id === pid) || p, cs = currentStage(q2); return `${what} set to ${val}%. ${cs.name} is ${cs.pct}% done.`; })()); if (typeof schOnProgress === "function") schOnProgress(pid, ph, item, val); } return; }
   if (t.dataset.set) { const v = Math.max(t.dataset.set === "releaseMonths" ? 0 : 1, +t.value || 0); if (v !== +S.settings[t.dataset.set]) { S.settings = { ...S.settings, [t.dataset.set]: v }; render(); await write("settings/main", S.settings); } }
 });
 
@@ -904,12 +904,12 @@ function pfDraft(p) {
   const pp = p.phaseProgress ? { ...p.phaseProgress } : Object.fromEntries(ids.map((x, i) => [x, i < ids.indexOf(d0.phase) ? 100 : 0]));
   const pw = {}, sw = {};
   ids.forEach(id => pw[id] = wPhase(p, id)); JOURNEY.forEach(s => sw[s.name] = wStage(p, s.name));
-  return { order, names: { ...(plan.names || {}) }, items: JSON.parse(JSON.stringify(plan.items || {})), pp, na: new Set(p.phasesNA || []), pw, sw, open: new Set(), seq: Date.now() % 100000 };
+  return { order, names: { ...(plan.names || {}) }, items: JSON.parse(JSON.stringify(plan.items || {})), pp, na: new Set(p.phasesNA || []), pw, sw, open: new Set(), seq: Date.now() % 100000, costWeights: !!plan.costWeights };
 }
 function renderPhForm() {
   const box = document.getElementById("phform"); if (!box || !PFD) return;
   const F = PFD, num = (attr, key, val, label, extra = "") => `<input type="number" min="0" max="100" step="1" ${attr}="${esc(key)}" value="${val}" aria-label="${esc(label)}" ${extra}>`;
-  box.innerHTML = JOURNEY.map(st => { const ids = F.order[st.name] || [];
+  box.innerHTML = (F.costWeights ? `<p class="small" style="margin:0 0 8px;color:var(--accent)">Construction weights come from the costs you entered in the construction schedule. Change a cost there and the weights update.</p>` : "") + JOURNEY.map(st => { const ids = F.order[st.name] || [];
     return `<div class="pfs"><div class="phfh"><span>${esc(st.name)}</span><label class="small fwl">Stage weight ${num("data-sw", st.name, F.sw[st.name], st.name + " weight in overall progress")}</label><span class="small muted fwt" data-swt="${esc(st.name)}"></span></div>
     ${ids.map((id, k) => { const its = F.items[id] || [], na = F.na.has(id), open = F.open.has(id), nm = F.names[id] || id, v = its.length ? Math.round(wAvg(its.map(it => ({ w: +it.w || 0, v: +F.pp[id + "/" + it.id] || 0 })))) : (+F.pp[id] || 0);
       return `<div class="pfr ${na ? "na" : ""}">
@@ -945,7 +945,7 @@ function pfOut() {
   const stdOrder = JOURNEY.every(s => JSON.stringify(F.order[s.name]) === JSON.stringify(s.phases));
   const items = {}; ids.forEach(id => { if ((F.items[id] || []).length) items[id] = F.items[id]; });
   const names = {}; ids.forEach(id => { if (F.names[id]) names[id] = F.names[id]; });
-  const plan = (!stdOrder || Object.keys(items).length || Object.keys(names).length) ? { ...(stdOrder ? {} : { order: F.order }), ...(Object.keys(names).length ? { names } : {}), ...(Object.keys(items).length ? { items } : {}) } : null;
+  const plan = (!stdOrder || Object.keys(items).length || Object.keys(names).length) ? { ...(stdOrder ? {} : { order: F.order }), ...(Object.keys(names).length ? { names } : {}), ...(Object.keys(items).length ? { items } : {}), ...(F.costWeights ? { costWeights: true } : {}) } : null;
   const pp = {}; ids.forEach(id => { (F.items[id] || []).forEach(it => pp[id + "/" + it.id] = +F.pp[id + "/" + it.id] || 0); pp[id] = (F.items[id] || []).length ? Math.round(wAvg(F.items[id].map(it => ({ w: +it.w || 0, v: +F.pp[id + "/" + it.id] || 0 })))) : (+F.pp[id] || 0); });
   const custom = ids.some(id => F.pw[id] !== PHASE_W[id]) || JOURNEY.some(s => F.sw[s.name] !== STAGE_W[s.name]);
   const weights = custom ? { phases: Object.fromEntries(ids.map(id => [id, F.pw[id] ?? 5])), stages: { ...F.sw } } : null;
