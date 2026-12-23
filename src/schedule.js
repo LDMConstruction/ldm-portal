@@ -267,6 +267,7 @@ function vSchedule() {
   const p = schProj(s0.project_id), editable = schEditable(s0);
   if (editable && (!SD || SD.id !== s0.id)) { SD = JSON.parse(JSON.stringify(s0)); SD_DIRTY = false; }
   const s = editable ? SD : s0, stt = SCH_STAT[s.status] || ["", "draft"];
+  if (S.schedPreview === s.id) { schReadCrit(); return schClientView(s, true); }
   const c = schCPM(s), crit = s.criteria || {};
   const back = `<a href="#schedules" class="small" data-a="sg-back">← Schedules</a>`;
   const modeSeg = `<div class="seg"><button class="${S.schedMode === "week" ? "on" : ""}" data-a="sg-mode" data-m="week">Weekly</button><button class="${S.schedMode === "month" ? "on" : ""}" data-a="sg-mode" data-m="month">Monthly</button></div>`;
@@ -277,7 +278,7 @@ function vSchedule() {
     const ap = new Set(applicable(p)), phs = schConsPhases(p);
     const inp = (id, label, v, extra) => `<label class="f" for="${id}">${label}<input id="${id}" ${extra || ""} value="${esc(v ?? "")}"></label>`;
     return `<div class="head"><div>${back}<h1>Construction Schedule · ${esc(p.name)}</h1><p class="sub">Rev ${s.rev} · <span class="st ${stt[1]}">${stt[0]}</span>${c.loops ? ` · <span class="neg">${c.loops} link${c.loops > 1 ? "s" : ""} loop back and ${c.loops > 1 ? "are" : "is"} ignored</span>` : ""}</p></div>
-      <div class="row"><button class="btn" data-a="sg-pdf" data-id="${s.id}">Download PDF</button><button class="btn" data-a="sg-save">Save draft</button>${IS("owner") ? `<button class="btn primary" data-a="sg-approve">Approve and send to client</button>` : `<button class="btn primary" data-a="sg-send">Send to Engr. Lester for approval</button>`}${s.status !== "review" ? `<button class="btn danger" data-a="sg-delete">Delete draft</button>` : `<button class="btn" data-a="sg-return">Return with notes</button>`}</div></div>
+      <div class="row"><button class="btn" data-a="sg-preview" data-id="${s.id}">Preview as client</button><button class="btn" data-a="sg-pdf" data-id="${s.id}">Download PDF</button><button class="btn" data-a="sg-save">Save draft</button>${IS("owner") ? `<button class="btn primary" data-a="sg-approve">Approve and send to client</button>` : `<button class="btn primary" data-a="sg-send">Send to Engr. Lester for approval</button>`}${s.status !== "review" ? `<button class="btn danger" data-a="sg-delete">Delete draft</button>` : `<button class="btn" data-a="sg-return">Return with notes</button>`}</div></div>
     ${notes}
     <div class="card"><h2>Criteria · the portal builds the schedule from these</h2>
       <div class="fg sg-crit">${inp("sg-start", "Construction start", crit.start, 'type="date"')}${inp("sg-area", "Floor area (sqm)", crit.area, 'type="number" min="10" step="1"')}
@@ -293,7 +294,7 @@ function vSchedule() {
   // read-only for the team: waiting for the client, approved (with actual progress), or an old revision
   const isApp = s.status === "approved", st = isApp ? schStatus(s) : null;
   return `<div class="head"><div>${back}<h1>Construction Schedule · ${esc(p.name)}</h1><p class="sub">Rev ${s.rev} · <span class="st ${stt[1]}">${stt[0]}</span>${s.client_sig_at ? ` · signed by ${esc(s.client_name || "the client")}, ${fmtDT(s.client_sig_at)}` : ""}</p></div>
-    <div class="row"><button class="btn" data-a="sg-pdf" data-id="${s.id}">Download PDF</button>${isApp ? `<span class="st ${SCH_ST[st.st][1]}">${SCH_ST[st.st][0]}${st.started && st.days ? ` · ${Math.abs(st.days)} day${Math.abs(st.days) > 1 ? "s" : ""}` : ""}</span><button class="btn" data-a="sg-revise">Revise schedule (Rev ${s.rev + 1})</button>` : ""}${IS("owner") && s.status === "client" ? `<button class="btn" data-a="sg-unsend">Take back from client</button>` : ""}</div></div>
+    <div class="row"><button class="btn" data-a="sg-preview" data-id="${s.id}">Preview as client</button><button class="btn" data-a="sg-pdf" data-id="${s.id}">Download PDF</button>${isApp ? `<span class="st ${SCH_ST[st.st][1]}">${SCH_ST[st.st][0]}${st.started && st.days ? ` · ${Math.abs(st.days)} day${Math.abs(st.days) > 1 ? "s" : ""}` : ""}</span><button class="btn" data-a="sg-revise">Revise schedule (Rev ${s.rev + 1})</button>` : ""}${IS("owner") && s.status === "client" ? `<button class="btn" data-a="sg-unsend">Take back from client</button>` : ""}</div></div>
   ${notes}
   ${isApp ? `<div class="grid-tiles"><div class="tile"><span class="k">Planned by today</span><span class="v">${Math.round(st.planned)}%</span><span class="h">of the whole schedule</span></div>
     <div class="tile ${st.st === "behind" ? "hot" : ""}"><span class="k">Actual accomplishment</span><span class="v">${Math.round(st.actual)}%</span><span class="h">${st.started ? (st.actual >= st.planned ? `${Math.round(st.actual - st.planned)} points ahead` : `${Math.round(st.planned - st.actual)} points behind`) : "construction hasn't started"}</span></div>
@@ -323,17 +324,23 @@ function schNewPage() {
 function vClientSchedule() {
   const mine = (S.schedules || []).filter(x => ["client", "approved"].includes(x.status));
   if (!mine.length) return `<div class="head"><div><h1>Construction Schedule</h1></div></div><div class="card"><div class="empty">Your construction schedule will appear here once construction is about to start.</div></div>`;
-  const s = (S.schedId && mine.find(x => x.id === S.schedId)) || mine.find(x => x.status === "client") || mine[0];
-  const p = schProj(s.project_id), c = schCPM(s), pending = s.status === "client", mode = S.schedModeC || "month";
+  return schClientView((S.schedId && mine.find(x => x.id === S.schedId)) || mine.find(x => x.status === "client") || mine[0]);
+}
+// What the client sees. preview: the team looking at a schedule before it is sent (nothing can be signed).
+function schClientView(s, preview) {
+  const p = schProj(s.project_id), c = schCPM(s), pending = preview ? s.status !== "approved" : s.status === "client", mode = S.schedModeC || "month";
+  const dis = preview ? "disabled" : "";
   const modeSeg = `<div class="seg"><button class="${mode === "week" ? "on" : ""}" data-a="sg-mode" data-m="week">Weekly</button><button class="${mode === "month" ? "on" : ""}" data-a="sg-mode" data-m="month">Monthly</button></div>`;
-  return `<div class="head"><div><h1>Your Construction Schedule</h1><p class="sub">${esc(p.name)} · prepared by LDM Construction · Rev ${s.rev}${s.client_sig_at ? ` · approved ${fmtDT(s.client_sig_at)}` : ""}</p></div>
-    <div class="row"><span class="st ${pending ? "client" : "ok"}">${pending ? "Waiting for your approval" : "Approved"}</span><button class="btn" data-a="sg-pdf" data-id="${s.id}">Download PDF</button></div></div>
+  const bar = preview ? `<div class="sg-prevbar"><span><b>Preview as client.</b> This is exactly what ${esc(p.client || "the client")} will see${s.status === "approved" ? "" : " once you send it"}. Nothing here can be signed.</span>
+    <span class="row"><button class="btn sm" data-a="sg-prevoff">Back to editing</button>${schEditable(s) ? (IS("owner") ? `<button class="btn sm primary" data-a="sg-approve">Approve and send to client</button>` : `<button class="btn sm primary" data-a="sg-send">Send to Engr. Lester for approval</button>`) : ""}</span></div>` : "";
+  return `${bar}<div class="head"><div><h1>Your Construction Schedule</h1><p class="sub">${esc(p.name)} · prepared by LDM Construction · Rev ${s.rev}${s.client_sig_at ? ` · approved ${fmtDT(s.client_sig_at)}` : ""}</p></div>
+    <div class="row"><span class="st ${pending ? "client" : "ok"}">${pending ? "Waiting for your approval" : "Approved"}</span><button class="btn" data-a="sg-pdf" data-id="${s.id}" ${dis}>Download PDF</button></div></div>
   <div class="${pending ? "sg-two" : ""}"><div><div class="sg-tool">${modeSeg}<span class="small muted">Construction runs ${schFmt(c.start, true)} to ${schFmt(c.end, true)}.</span></div>${schChart(s, { client: true, showPct: s.status === "approved", side: pending, mode })}</div>
   ${pending ? `<div class="card sg-sign"><h2>Approve this schedule</h2><p class="small muted" style="margin-top:0">Construction runs <b style="color:#111">${schFmt(c.start, true)} to ${schFmt(c.end, true)}</b> (about ${Math.max(1, Math.round((schD(c.end) - schD(c.start)) / 864e5 / 30.4))} months).</p>
-    <div class="sg-ack"><label class="checkrow"><input type="checkbox" id="sg-ack"> <span>${esc(SCH_ACK)}</span></label></div>
-    <div class="f" style="margin-top:12px"><span>Your signature</span><div id="sg-sig" class="sig-inline"></div></div>
-    <label class="checkrow"><input type="checkbox" id="sg-agree"> I have reviewed this schedule and agree to it.</label>
-    <div class="row"><button class="btn primary" data-a="sg-capprove" style="flex:1">Sign and approve</button><button class="btn" data-a="sg-cchanges">Ask for changes</button></div>
+    <div class="sg-ack"><label class="checkrow"><input type="checkbox" ${preview ? "disabled" : 'id="sg-ack"'}> <span>${esc(SCH_ACK)}</span></label></div>
+    <div class="f" style="margin-top:12px"><span>Your signature</span>${preview ? `<div class="sigpad sg-prevsig"><span class="sigpad-hint">Preview: the client signs here</span></div>` : `<div id="sg-sig" class="sig-inline"></div>`}</div>
+    <label class="checkrow"><input type="checkbox" ${preview ? "disabled" : 'id="sg-agree"'}> I have reviewed this schedule and agree to it.</label>
+    <div class="row"><button class="btn primary" ${preview ? "disabled" : 'data-a="sg-capprove"'} style="flex:1">Sign and approve</button><button class="btn" ${preview ? "disabled" : 'data-a="sg-cchanges"'}>Ask for changes</button></div>
     <div id="sg-cmsg"></div></div>` : ""}</div>`;
 }
 
@@ -590,9 +597,12 @@ async function schOnProgress(pid, ph, itemId, val) {
 document.addEventListener("click", async e => {
   const el = e.target.closest && e.target.closest("[data-a^=sg-]"); if (!el) return;
   e.preventDefault(); const a = el.dataset.a, id = el.dataset.id;
-  if (typeof PV !== "undefined" && PV && !["sg-open", "sg-back", "sg-mode", "sg-pdf"].includes(a)) { toast("This view is read only."); return; }
+  if (typeof PV !== "undefined" && PV && !["sg-open", "sg-back", "sg-mode", "sg-pdf", "sg-preview", "sg-prevoff"].includes(a)) { toast("This view is read only."); return; }
   try {
+    if (a === "sg-preview") { schReadCrit(); if (!(SD && SD.id === id ? SD : schOf(id)).lines.length) { toast("Generate the schedule first."); return; } S.schedPreview = id; render(); window.scrollTo(0, 0); return; }
+    if (a === "sg-prevoff") { S.schedPreview = ""; render(); window.scrollTo(0, 0); return; }
     if (a === "sg-pdf") { schReadCrit(); const s = SD && SD.id === id ? SD : schOf(id); if (s) { el.disabled = true; await schPdf(s); el.disabled = false; } return; }
+    if (["sg-open", "sg-back", "sg-new", "sg-approve", "sg-send"].includes(a)) S.schedPreview = "";
     if (a === "sg-open") { S.schedId = id; S.schedNew = false; SD = null; location.hash = "schedule"; render(); window.scrollTo(0, 0); }
     else if (a === "sg-back") { if (SD_DIRTY && !confirm("Leave without saving your changes?")) return; S.schedNew = false; SD = null; location.hash = "schedules"; render(); }
     else if (a === "sg-mode") { if (IS("client")) S.schedModeC = el.dataset.m; else S.schedMode = el.dataset.m; schReadCrit(); render(); }
